@@ -53,19 +53,19 @@ import {
   getStaffUpgradeCost,
   getTodayDateKey,
   rollArcadeCapsule,
-} from './data/inventory';
-import { DEFAULT_PLAYER_SHOP_SETTINGS, getHomeInterior } from './data/homeInteriors';
-import { DockCharacters } from './components/DockCharacters';
-import { DockCity } from './components/DockCity';
-import { DockCrew } from './components/DockCrew';
-import { DockHistory } from './components/DockHistory';
-import { DockMyShop } from './components/DockMyShop';
-import { DockQuests } from './components/DockQuests';
-import { DockStock } from './components/DockStock';
-import { DockUpgrades } from './components/DockUpgrades';
-import { DEFAULT_MY_CHARACTER } from './three/customAvatar';
-import { InteractMeta, VendingShopScene } from './three/VendingShopScene';
-import { VoxelArchetype } from './three/voxelCharacters';
+} from './inventory';
+import { DEFAULT_PLAYER_SHOP_SETTINGS, getHomeInterior } from './homeInteriors';
+import { DockCharacters } from './DockCharacters';
+import { DockCity } from './DockCity';
+import { DockCrew } from './DockCrew';
+import { DockHistory } from './DockHistory';
+import { DockMyShop } from './DockMyShop';
+import { DockQuests } from './DockQuests';
+import { DockStock } from './DockStock';
+import { DockUpgrades } from './DockUpgrades';
+import { DEFAULT_MY_CHARACTER } from './customAvatar';
+import { InteractMeta, VendingShopScene } from './VendingShopScene';
+import { VoxelArchetype } from './voxelCharacters';
 import {
   BuildingId,
   CabinetFinishConfig,
@@ -90,7 +90,7 @@ import {
   StaffConfig,
   StaffId,
   UpgradeConfig,
-} from './types/vending';
+} from './vending';
 import {
   playCleanSound,
   playCoinSound,
@@ -102,13 +102,13 @@ import {
   playSelectSound,
   playTipCollectSound,
   setShopMusicPlaying,
-} from './utils/audio';
+} from './audio';
 import {
   initTelegramWebApp,
   syncCloudSave,
   triggerHaptic,
   triggerHapticNotification,
-} from './utils/telegram';
+} from './telegram';
 
 const STORAGE_KEY = 'vending_shop_3d_save_v5';
 const FALLBACK_KEYS = ['vending_shop_3d_save_v4', 'vending_shop_3d_save_v3', 'vending_shop_3d_save_v2'];

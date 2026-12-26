@@ -113,6 +113,16 @@ interface LightingValues {
   warmInt: number;
 }
 
+interface BoxCollider2D {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  doorX?: number;
+  doorZ?: number;
+  doorHalfW?: number;
+}
+
 const LIGHTING_PRESETS: Record<LightingPreset, LightingValues> = {
   day: {
     bg: 0x3b82f6,
@@ -206,6 +216,47 @@ function moveRigToward(
   rig.armL.rotation.x = -stride * 0.65;
   rig.armR.rotation.x = stride * 0.65;
   return false;
+}
+
+function resolveBoxCollision(
+  prevX: number,
+  prevZ: number,
+  nextX: number,
+  nextZ: number,
+  box: BoxCollider2D,
+  radius = 0.65
+): [number, number] {
+  const minX = box.minX - radius;
+  const maxX = box.maxX + radius;
+  const minZ = box.minZ - radius;
+  const maxZ = box.maxZ + radius;
+
+  const insideNow = nextX > minX && nextX < maxX && nextZ > minZ && nextZ < maxZ;
+  if (!insideNow) return [nextX, nextZ];
+
+  if (box.doorX !== undefined && box.doorZ !== undefined) {
+    const halfW = box.doorHalfW ?? 1.3;
+    if (Math.abs(nextX - box.doorX) <= halfW && Math.abs(nextZ - box.doorZ) <= 1.4) {
+      return [nextX, nextZ];
+    }
+  }
+
+  const wasOutsideX = prevX <= minX || prevX >= maxX;
+  const wasOutsideZ = prevZ <= minZ || prevZ >= maxZ;
+
+  if (wasOutsideX && !wasOutsideZ) return [prevX, nextZ];
+  if (wasOutsideZ && !wasOutsideX) return [nextX, prevZ];
+
+  const penLeft = Math.abs(nextX - minX);
+  const penRight = Math.abs(maxX - nextX);
+  const penTop = Math.abs(nextZ - minZ);
+  const penBottom = Math.abs(maxZ - nextZ);
+  const minPen = Math.min(penLeft, penRight, penTop, penBottom);
+
+  if (minPen === penLeft) return [minX, nextZ];
+  if (minPen === penRight) return [maxX, nextZ];
+  if (minPen === penTop) return [nextX, minZ];
+  return [nextX, maxZ];
 }
 
 export class VendingShopScene {
@@ -1642,6 +1693,23 @@ export class VendingShopScene {
           else if (prevX >= 11.3 && nextX < 11.3) nextX = 11.3;
           if (prevX >= -10.3 && nextX < -10.3) nextX = -10.3;
           else if (prevX <= -11.3 && nextX > -11.3) nextX = -11.3;
+        }
+
+        const HOME_HALF_W = 5.2;
+        const HOME_HALF_D = 4.2;
+        for (const b of CITY_BUILDINGS) {
+          if (b.id === 'shop') continue;
+          const cx = b.doorPos[0];
+          const cz = b.doorPos[1] - HOME_HALF_D;
+          [nextX, nextZ] = resolveBoxCollision(prevX, prevZ, nextX, nextZ, {
+            minX: cx - HOME_HALF_W,
+            maxX: cx + HOME_HALF_W,
+            minZ: cz - HOME_HALF_D,
+            maxZ: cz + HOME_HALF_D,
+            doorX: b.doorPos[0],
+            doorZ: b.doorPos[1],
+            doorHalfW: 1.3,
+          });
         }
       }
 

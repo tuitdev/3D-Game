@@ -16,16 +16,16 @@ import {
   CITY_OCCUPATIONS,
   formatScheduleLabel,
   getBuildingDef,
-} from '../data/citySimulation';
-import { HOME_INTERIOR_LIST } from '../data/homeInteriors';
+} from './citySimulation';
+import { HOME_INTERIOR_LIST } from './homeInteriors';
 import {
   CAPSULE_CASH_COST_CENTS,
   CAPSULE_GEM_COST,
   CITY_PLACES,
   WHOLESALE_FULL_COST_CENTS,
   formatCurrency,
-} from '../data/inventory';
-import { BuildingId, CityPlaceId, CitySimSnapshot, PersistedShopState, SimSpeed } from '../types/vending';
+} from './inventory';
+import { BuildingId, CityPlaceId, CitySimSnapshot, PersistedShopState, SimSpeed } from './vending';
 
 interface DockCityProps {
   state: PersistedShopState;

@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Box, Check, Palette, Plus, Sparkles, UserCheck, X } from 'lucide-react';
-import { ALIEN_SUMMON_GEM_COST, CHARACTER_ROSTER } from '../data/inventory';
-import { DEFAULT_MY_CHARACTER } from '../three/customAvatar';
-import { VoxelArchetype } from '../three/voxelCharacters';
+import { ALIEN_SUMMON_GEM_COST, CHARACTER_ROSTER } from './inventory';
+import { DEFAULT_MY_CHARACTER } from './customAvatar';
+import { VoxelArchetype } from './voxelCharacters';
 import {
   CharacterArchetype,
   CustomFaceId,
@@ -11,7 +11,7 @@ import {
   CustomHeldId,
   PersistedShopState,
   PlayerAvatarConfig,
-} from '../types/vending';
+} from './vending';
 
 interface DockCharactersProps {
   state: PersistedShopState;
@@ -230,7 +230,7 @@ export function DockCharacters({
                   className="bg-slate-950/70 border border-white/15 rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-100 w-36 focus:outline-none focus:border-sky-400"
                 />
                 <div className="text-[10px] text-slate-400 mt-0.5">
-                  Shown above your head in Follow &amp; Shop views
+                  Shown above your head in Follow & Shop views
                 </div>
               </div>
             </div>

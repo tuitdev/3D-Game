@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { CITY_BUILDINGS } from '../data/citySimulation';
-import { getCityPlace, getItemByCode, SLOT_CODES } from '../data/inventory';
-import { CitySimulation } from '../simulation/citySim';
+import { CITY_BUILDINGS } from './citySimulation';
+import { getCityPlace, getItemByCode, SLOT_CODES } from './inventory';
+import { CitySimulation } from './citySim';
 import {
   BuildingId,
   CameraMode,
@@ -20,7 +20,7 @@ import {
   SimSpeed,
   SlotCode,
   StaffId,
-} from '../types/vending';
+} from './vending';
 import { buildChibiCharacter, ChibiRig, disposeChibiRig } from './characters';
 import { DEFAULT_MY_CHARACTER } from './customAvatar';
 import { buildHomeInteriors, HomeInteriorsHandle } from './homeInteriors';
@@ -244,7 +244,6 @@ export class VendingShopScene {
   private mysteryCrateActive = false;
   private mysteryCrateTimer = 26;
 
-  // Working animated crew NPCs!
   private clerkNpc: ChibiRig | null = null;
   private clerkPhase: 'idle' | 'to_machine' | 'operating' | 'to_counter' = 'idle';
   private clerkTimer = 2.0;
@@ -422,7 +421,6 @@ export class VendingShopScene {
     this.warmPool.position.set(1.2, 3.8, -0.4);
     this.scene.add(this.warmPool);
 
-    // Build interior storefront + connected outdoor 3D city block!
     this.storefront = buildStorefront(this.scene, this.anisotropy, this.shadowTex);
     this.city = buildCityWorld(this.scene, this.anisotropy);
 
@@ -444,7 +442,6 @@ export class VendingShopScene {
     this.player.root.visible = false;
     this.scene.add(this.player.root);
 
-    // Golden Mystery Crate drop in Plaza (glowing box + sky beam)
     const crateBuild = this.buildMysteryCrate();
     this.mysteryCrateGroup = crateBuild.group;
     this.mysteryCrateBox = crateBuild.box;
@@ -453,7 +450,6 @@ export class VendingShopScene {
     this.mysteryCrateGroup.visible = false;
     this.scene.add(this.mysteryCrateGroup);
 
-    // Persistent City Simulation Engine (homes, 17 occupations, schedules, transit arrivals/departures!)
     this.citySim = new CitySimulation(initialCitySim, {
       onCitizenEnterVendingShop: (citizen) => {
         if (!this.citySim.isBuildingOpen('shop')) {
@@ -468,10 +464,8 @@ export class VendingShopScene {
       },
     });
 
-    // Build 6 real, accessible, uniquely furnished 3D residential home interiors!
     this.homeInteriors = buildHomeInteriors(this.scene, this.anisotropy);
 
-    // Sync initial open/closed visual state for storefront + every city building
     this.storefront.setShopOpenState(this.citySim.isBuildingOpen('shop'));
     CITY_BUILDINGS.forEach((b) => {
       if (b.id !== 'shop') {
@@ -483,10 +477,8 @@ export class VendingShopScene {
     _euler.set(this.pitch, this.yaw, 0, 'YXZ');
     this.camera.quaternion.setFromEuler(_euler);
 
-    // Invite 2 real persistent citizens right away so the shop feels welcoming at 07:30!
     this.citySim.inviteShoppersToVending(2);
 
-    // Cache static interactive roots once for fast raycasting (no per-frame scene.traverse!)
     this.staticInteractiveRoots = [this.machine.group, this.crateGroup];
     this.scene.traverse((obj) => {
       const t = obj.userData?.interactive;
@@ -766,7 +758,6 @@ export class VendingShopScene {
   public spawnMysteryCrate(): boolean {
     if (this.mysteryCrateActive) return false;
     this.mysteryCrateActive = true;
-    // Alternate between Plaza center and storefront side so drops stay exciting
     const spot = Math.random() < 0.55 ? [14.2, 6.4] : [-5.2, 10.6];
     this.mysteryCratePos.set(spot[0], 0, spot[1]);
     this.mysteryCrateGroup.position.copy(this.mysteryCratePos);
@@ -783,7 +774,7 @@ export class VendingShopScene {
     this.mysteryCrateTimer = 50 + Math.random() * 25;
     const roll = Math.random();
     if (roll < 0.55) {
-      const cashCents = 300 + Math.floor(Math.random() * 701); // $3.00 - $10.00
+      const cashCents = 300 + Math.floor(Math.random() * 701);
       this.spawnFloatingText(`+$${(cashCents / 100).toFixed(2)}!`, 'mystery_crate', '#4ade80');
       this.emitSnapshot(true);
       return { cashCents, gems: 0, boostSec: 0 };
@@ -886,11 +877,11 @@ export class VendingShopScene {
   }
 
   public enterHome(homeId: BuildingId): void {
-    const anchor = this.homeInteriors.anchorsByHome[homeId];
+    const anchor = this.homeInteriors?.anchorsByHome?.[homeId];
     if (!anchor) return;
     this.currentHomeId = homeId;
     this.player.root.position.set(anchor.entryPos[0], 0, anchor.entryPos[1]);
-    this.yaw = 0; // Face into the furnished room (-Z)
+    this.yaw = 0;
     this.pitch = -0.06;
     this.player.root.rotation.y = this.yaw;
     this.emitSnapshot(true);
@@ -903,7 +894,7 @@ export class VendingShopScene {
       const def = CITY_BUILDINGS.find((b) => b.id === homeId);
       if (def) {
         this.player.root.position.set(def.doorPos[0], 0, def.doorPos[1] - 1.2);
-        this.yaw = Math.PI; // Look back toward city avenue
+        this.yaw = Math.PI;
         this.pitch = -0.04;
         this.player.root.rotation.y = this.yaw;
         this.emitSnapshot(true);
@@ -969,7 +960,6 @@ export class VendingShopScene {
     this.staffLevels = { ...levels };
     this.staffEnabled = { ...enabled };
 
-    // Sam (Sales Clerk — Cashier chibi!)
     if (levels.clerk > 0 && !this.clerkNpc) {
       this.clerkNpc = buildChibiCharacter('cashier', this.shadowTex, { scale: 1.24 });
       this.clerkNpc.root.position.set(1.6, 0, -1.2);
@@ -981,7 +971,6 @@ export class VendingShopScene {
       this.workerStatus.clerk = 'Not hired';
     }
 
-    // Maya (Custodian — Cleaner chibi with mop & blue bucket!)
     if (levels.cleaner > 0 && !this.cleanerNpc) {
       this.cleanerNpc = buildChibiCharacter('cleaner', this.shadowTex, { scale: 1.24 });
       this.cleanerNpc.root.position.set(-0.6, 0, 2.2);
@@ -993,7 +982,6 @@ export class VendingShopScene {
       this.workerStatus.cleaner = 'Not hired';
     }
 
-    // Leo (Stock Runner — Delivery Guy chibi with cardboard box!)
     if (levels.runner > 0 && !this.runnerNpc) {
       this.runnerNpc = buildChibiCharacter('delivery', this.shadowTex, { scale: 1.24 });
       if (this.runnerNpc.carryBox) this.runnerNpc.carryBox.visible = false;
@@ -1006,7 +994,6 @@ export class VendingShopScene {
       this.workerStatus.runner = 'Not hired';
     }
 
-    // Zoe (Street Promoter — Manager chibi with suit, red tie & promo flyers!)
     if (levels.host > 0 && !this.hostNpc) {
       this.hostNpc = buildChibiCharacter('manager', this.shadowTex, { scale: 1.24, showFlyer: true });
       this.hostNpc.root.position.set(0.2, 0, 6.2);
@@ -1043,7 +1030,7 @@ export class VendingShopScene {
   public getProximity(): ProximityZone {
     const p = this.player.root.position;
     if (this.currentHomeId) {
-      const anchor = this.homeInteriors.anchorsByHome[this.currentHomeId];
+      const anchor = this.homeInteriors?.anchorsByHome?.[this.currentHomeId];
       if (anchor && Math.hypot(p.x - anchor.exitDoorPos[0], p.z - anchor.exitDoorPos[1]) < 2.6) {
         return 'home_exit';
       }
@@ -1243,7 +1230,6 @@ export class VendingShopScene {
     const rig = buildChibiCharacter(citizen.archetype, this.shadowTex, {
       scale: isAlien ? 1.28 : isVip ? 1.28 : 1.2,
     });
-    // Walk through the open storefront glass doorway!
     rig.root.position.set(0.2 + (Math.random() - 0.5) * 0.6, 0, 8.6);
     rig.root.traverse((child) => {
       child.userData.interactive = 'customer';
@@ -1388,7 +1374,6 @@ export class VendingShopScene {
   }
 
   private updateWorkers(nowMs: number, nowSec: number, dt: number): void {
-    // 1. SAM (Sales Clerk) — actively walks from counter to machine keypad to serve customers!
     if (this.clerkNpc) {
       const active = this.staffLevels.clerk > 0 && this.staffEnabled.clerk;
       const interval = this.staffLevels.clerk === 1 ? 6.5 : this.staffLevels.clerk === 2 ? 4.4 : 2.8;
@@ -1432,7 +1417,6 @@ export class VendingShopScene {
       }
     }
 
-    // 2. MAYA (Custodian) — patrols floor with broom, sweeps up litter & tosses into bin!
     if (this.cleanerNpc) {
       const active = this.staffLevels.cleaner > 0 && this.staffEnabled.cleaner;
       this.updateBlinkAndBreath(this.cleanerNpc, nowSec, dt, active ? 'happy' : 'neutral');
@@ -1457,7 +1441,6 @@ export class VendingShopScene {
           if (moveRigToward(this.cleanerNpc, wx, wz, 2.4, dt, nowMs)) {
             this.cleanerPatrolIdx += 1;
           }
-          // Gentle sweeping sway while patrolling
           this.cleanerNpc.armR.rotation.x = -0.3 + Math.sin(nowSec * 6) * 0.25;
         }
       } else if (this.cleanerPhase === 'to_litter') {
@@ -1489,7 +1472,6 @@ export class VendingShopScene {
       }
     }
 
-    // 3. LEO (Stock Runner) — picks up wooden box at crate, carries to machine, loads shelves!
     if (this.runnerNpc) {
       const active = this.staffLevels.runner > 0 && this.staffEnabled.runner;
       const interval = this.staffLevels.runner === 1 ? 8.0 : this.staffLevels.runner === 2 ? 5.6 : 3.6;
@@ -1535,7 +1517,6 @@ export class VendingShopScene {
       }
     }
 
-    // 4. ZOE (Street Promoter) — walks out glass doorway onto city sidewalk waving flyers & inviting VIPs!
     if (this.hostNpc) {
       const active = this.staffLevels.host > 0 && this.staffEnabled.host;
       const interval = this.staffLevels.host === 1 ? 11.0 : this.staffLevels.host === 2 ? 7.8 : 5.2;
@@ -1578,7 +1559,6 @@ export class VendingShopScene {
     const dt = Math.min(0.05, Math.max(0.001, (now - this.prevTime) / 1000));
     this.prevTime = now;
 
-    // Smooth lighting transitions
     const lcfg = LIGHTING_PRESETS[this.lightingPreset];
     if (this.scene.background instanceof THREE.Color) {
       this.scene.background.lerp(_targetBg, 1 - Math.exp(-4 * dt));
@@ -1600,14 +1580,12 @@ export class VendingShopScene {
     );
     this.warmPool.intensity = THREE.MathUtils.damp(this.warmPool.intensity, lcfg.warmInt, 4, dt);
 
-    // Move outdoor city vehicles continuously across the expanded avenue!
     this.city.cars.forEach((car) => {
       car.group.position.x += car.dir * car.speed * dt;
       if (car.dir === 1 && car.group.position.x > 49) car.group.position.x = -46;
       if (car.dir === -1 && car.group.position.x < -46) car.group.position.x = 49;
     });
 
-    // Player movement & keyboard turn
     if (this.input.turnLeft) this.yaw += 1.9 * dt;
     if (this.input.turnRight) this.yaw -= 1.9 * dt;
 
@@ -1637,7 +1615,7 @@ export class VendingShopScene {
       let nextZ = prevZ + vz * walkSpeed * dt;
 
       if (this.currentHomeId) {
-        const anchor = this.homeInteriors.anchorsByHome[this.currentHomeId];
+        const anchor = this.homeInteriors?.anchorsByHome?.[this.currentHomeId];
         if (anchor) {
           const hw = anchor.theme.roomW / 2 - 0.7;
           const hd = anchor.theme.roomD / 2 - 0.7;
@@ -1648,7 +1626,6 @@ export class VendingShopScene {
         nextX = THREE.MathUtils.clamp(nextX, -41, 41);
         nextZ = THREE.MathUtils.clamp(nextZ, -0.4, 32.5);
 
-        // Solid storefront wall collision around front glass wall (open entrance: x = -2.1..2.5)
         const inWallSpanX = nextX > -10.8 && nextX < 10.8;
         const inDoorGap = nextX >= -2.1 && nextX <= 2.5;
         if (inWallSpanX && !inDoorGap) {
@@ -1659,7 +1636,6 @@ export class VendingShopScene {
           else if (!wasInside && !wasOutside) nextZ = prevZ < 8.2 ? 7.85 : 8.55;
         }
 
-        // Prevent clipping straight through left/right shop side walls
         const insideShopZ = nextZ > -3.6 && nextZ < 8.3;
         if (insideShopZ) {
           if (prevX <= 10.3 && nextX > 10.3) nextX = 10.3;
@@ -1686,7 +1662,6 @@ export class VendingShopScene {
       this.player.armR.rotation.x = THREE.MathUtils.damp(this.player.armR.rotation.x, 0, 12, dt);
     }
 
-    // Wave/Dance emote animation on player avatar
     if (this.emoteTimer > 0) {
       this.emoteTimer = Math.max(0, this.emoteTimer - dt);
       const t = (1.4 - this.emoteTimer) * 9.5;
@@ -1697,7 +1672,6 @@ export class VendingShopScene {
       this.player.root.position.y = 0;
     }
 
-    // Mystery Crate drop timer & spin glow animation
     if (!this.mysteryCrateActive) {
       this.mysteryCrateTimer -= dt;
       if (this.mysteryCrateTimer <= 0) {
@@ -1710,7 +1684,6 @@ export class VendingShopScene {
       beamMat.opacity = 0.14 + Math.sin(nowSec * 4.0) * 0.06;
     }
 
-    // Advance interconnected City Simulation (schedules, homes, occupations, transit arrivals/departures!)
     this.citySim.tick(dt);
     const shopIsOpen = this.citySim.isBuildingOpen('shop');
     this.storefront.setShopOpenState(shopIsOpen);
@@ -1723,9 +1696,10 @@ export class VendingShopScene {
     const alienActive = this.alienPortalTimer > 0 || simSnap.population.aliensActive > 0;
     this.city.updateCityVisuals(nowSec, alienActive);
 
-    // Sync persistent 3D Chibi & HD Voxel rigs with live CitySimulation citizen records (including HOME INTERIORS!)
     const seenIds = new Set<string>();
     const homeSlotCounters: Record<string, number> = {};
+    const anchorsByHome = this.homeInteriors?.anchorsByHome ?? {};
+
     for (const c of simSnap.citizens) {
       seenIds.add(c.id);
       let rig = this.citizenRigs.get(c.id);
@@ -1738,14 +1712,13 @@ export class VendingShopScene {
 
       const isHomeResident = (c.state === 'at_home' || c.state === 'sleeping') && !!c.homeId;
       if (isHomeResident && c.homeId) {
-        const anchor = this.homeInteriors.anchorsByHome[c.homeId];
-        if (anchor) {
+        const anchor = anchorsByHome[c.homeId];
+        if (anchor && anchor.bedSlots?.length && anchor.daySlots?.length) {
           const slotIdx = homeSlotCounters[c.homeId] ?? 0;
           homeSlotCounters[c.homeId] = slotIdx + 1;
           rig.root.visible = true;
           if (c.state === 'sleeping') {
             const bed = anchor.bedSlots[slotIdx % anchor.bedSlots.length];
-            // Offset toward +Z foot of bed so rotating -PI/2 around feet lays head cleanly on pillows
             rig.root.position.set(bed.x, 0.85, bed.z + 0.9);
             rig.root.rotation.set(-Math.PI / 2, 0, 0);
             rig.legL.rotation.x = 0;
@@ -1769,7 +1742,6 @@ export class VendingShopScene {
       rig.root.rotation.x = 0;
       rig.root.rotation.z = 0;
       if (shouldShow) {
-        // Snap cleanly if transitioning out of a far-away home interior so stride angle doesn't glitch
         if (rig.root.position.z < -15) {
           rig.root.position.set(c.x, 0, c.z);
         }
@@ -1794,7 +1766,7 @@ export class VendingShopScene {
         this.updateBlinkAndBreath(rig, nowSec, dt, c.isAlien ? 'vip' : 'neutral');
       }
     }
-    // Remove rigs for citizens who permanently departed via Transit Hub or Aliens beamed back up
+
     for (const [id, rig] of this.citizenRigs.entries()) {
       if (!seenIds.has(id)) {
         this.scene.remove(rig.root);
@@ -1803,7 +1775,6 @@ export class VendingShopScene {
       }
     }
 
-    // REAL WORKING CREW AI (pause service gracefully when CoinDrop Vending Shop is CLOSED!)
     if (shopIsOpen) {
       this.updateWorkers(now, nowSec, dt);
     } else {
@@ -1824,7 +1795,6 @@ export class VendingShopScene {
         this.workerStatus.host = 'Shift ended (Closed)';
         moveRigToward(this.hostNpc, 0.2, 6.2, 2.2, dt, now);
       }
-      // Customers still inside finish up and exit through doorway when closed
       this.customers.forEach((c) => {
         if (c.stage === 'entering' || c.stage === 'queue') {
           c.stage = 'leaving_to_door';
@@ -1833,7 +1803,6 @@ export class VendingShopScene {
       });
     }
 
-    // Litter spawner (only during open shop hours!)
     if (shopIsOpen) {
       this.litterTimer -= dt;
       if (this.litterTimer <= 0) {
@@ -1884,7 +1853,6 @@ export class VendingShopScene {
         continue;
       }
 
-      // Queue stage (lined up inside storefront facing player/machine!)
       const targetX = -1.2 + queueIdx * 1.9;
       const targetZ = 0.35;
       queueIdx += 1;
@@ -1941,7 +1909,6 @@ export class VendingShopScene {
       }
     }
 
-    // Hand customers who walk out the doorway back to their persistent CitySimulation entity!
     for (let i = this.customers.length - 1; i >= 0; i--) {
       const c = this.customers[i];
       if (c.stage === 'leaving_street' && c.rig.root.position.x < -1.0) {
@@ -1954,7 +1921,6 @@ export class VendingShopScene {
       }
     }
 
-    // Coil spin
     if (this.spinningCoilCode && this.coilSpinTimer > 0) {
       this.coilSpinTimer -= dt;
       this.machine.coilMeshes[this.spinningCoilCode].forEach((coil) => {
@@ -1963,7 +1929,6 @@ export class VendingShopScene {
       if (this.coilSpinTimer <= 0) this.spinningCoilCode = null;
     }
 
-    // Floating popups
     for (let i = this.popups.length - 1; i >= 0; i--) {
       const p = this.popups[i];
       p.life += dt;
@@ -1978,7 +1943,6 @@ export class VendingShopScene {
       }
     }
 
-    // Physics drop & chute flap
     if (this.flapAngle > 0.005) {
       this.flapAngle = THREE.MathUtils.damp(this.flapAngle, 0, 8, dt);
       this.machine.chuteDoor.rotation.x = -this.flapAngle;
@@ -1998,7 +1962,6 @@ export class VendingShopScene {
       }
     }
 
-    // Camera modes
     if (this.camMode === 'first') {
       const bobY = moving ? Math.sin(nowSec * 11) * 0.065 : Math.sin(nowSec * 1.8) * 0.012;
       this.camera.position.set(this.player.root.position.x, 2.08 + bobY, this.player.root.position.z);
@@ -2017,7 +1980,7 @@ export class VendingShopScene {
     } else {
       if (this.lastAimTarget !== null) this.lastAimTarget = null;
       if (this.currentHomeId) {
-        const anchor = this.homeInteriors.anchorsByHome[this.currentHomeId];
+        const anchor = this.homeInteriors?.anchorsByHome?.[this.currentHomeId];
         if (anchor) {
           const ox = anchor.theme.originX;
           const oz = anchor.theme.originZ;

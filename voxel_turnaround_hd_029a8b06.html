@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voxel Turnaround - 14 Characters (HD)</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #eceef2; overflow: hidden; font-family: system-ui, -apple-system, sans-serif; color: #2a2c33; }
+  #c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #title { position: fixed; left: 16px; top: 12px; font-size: 20px; font-weight: 600; letter-spacing: 0.4px; pointer-events: none; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; height: 76px; display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: 6px; padding: 6px 10px; box-sizing: border-box; background: rgba(255,255,255,0.7); }
+  #bar button { background: #ffffff; color: #2a2c33; border: 1px solid #c9ccd6; border-radius: 8px; padding: 5px 9px; font-size: 12px; cursor: pointer; }
+  #bar button:hover { background: #f1f2f6; }
+  #bar button.on { background: #7c5cff; color: #ffffff; border-color: #7c5cff; font-weight: 600; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="title"></div>
+<div id="bar"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// =====================================================
+// Palette
+// =====================================================
+const COL = {
+  skin: 0xf2b48b, mouth: 0x9c3b3b, blush: 0xf08c8c, pupil: 0x1d1b2e, white: 0xffffff,
+  black: 0x17181e, navy: 0x1d2b4f, navy2: 0x1f2a48, red: 0xd7262b, gold: 0xf5b700,
+  plat: 0xe6e6ee, silver: 0xb9c2cc, boot: 0x3d2a1e, pink: 0xf06fa0, blue: 0x2d6fd6,
+  slate: 0x4a4a55, khaki: 0x9c8660, olive: 0x5b6b3a, pad: 0xffe9a8, lens: 0x0b0d12,
+  frame: 0x2a2a30, neon: 0x33e6ff, violet: 0x6a2c91, visor: 0x3f8cc7, visorDark: 0x1a1c24,
+  suit: 0xeef0f3, suitBoot: 0x6a7480, suitGrey: 0x9aa3ad, leather: 0x14141a, jeans: 0x23252d,
+  hoodie: 0x171717, coat: 0x15151b, cap: 0x15161a, hatBlack: 0x15151b, hair: 0x2a1a12,
+  brown: 0x6b4a2b, wood: 0xb07a48, chest: 0x7a3e22, orange: 0xff7a1a, teal: 0x1a8a88,
+  yellow: 0xf5c400, beige: 0xd9c3a0, burgundy: 0x6b1f2e, charcoal: 0x2e3238,
+  lavender: 0xb9a3e3, green: 0x1e4d3a, cream: 0xf1e6c8
+};
+
+// =====================================================
+// Voxel container and shared body template
+// Units are voxels. x: left/right, y: up, z: toward the viewer.
+// The front face of the head is at z = 2; features protrude to z = 3 or 4.
+// =====================================================
+class Vox {
+  constructor() { this.m = new Map(); }
+  put(x, y, z, c) { this.m.set(x + ',' + y + ',' + z, c); }
+  fill(x0, x1, y0, y1, z0, z1, c) {
+    for (let x = x0; x <= x1; x++)
+      for (let y = y0; y <= y1; y++)
+        for (let z = z0; z <= z1; z++) this.put(x, y, z, c);
+  }
+  has(x, y, z) { return this.m.has(x + ',' + y + ',' + z); }
+}
+
+function hairStyle(v, style, c) {
+  switch (style) {
+    case 'buzz':
+      v.fill(-4, 3, 21, 21, -3, 2, c);
+      v.fill(-4, 3, 20, 20, -3, -3, c);
+      break;
+    case 'slick':
+      v.fill(-4, 3, 21, 21, -3, 2, c);
+      v.fill(-4, 3, 19, 20, -3, -2, c);
+      break;
+    case 'spiky':
+      v.fill(-4, 3, 21, 21, -3, 2, c);
+      [[-4, 22, -2], [-2, 22, -1], [0, 23, -1], [2, 22, 0], [-3, 23, 0], [1, 22, -2], [3, 22, -1], [-1, 24, 0]]
+        .forEach(([x, y, z]) => v.put(x, y, z, c));
+      break;
+    case 'long':
+      v.fill(-4, 3, 21, 21, -3, 2, c);
+      v.fill(-4, 3, 20, 20, -3, 1, c);
+      v.fill(-4, 3, 8, 19, -3, -3, c);
+      v.fill(-4, -4, 12, 19, -2, 1, c);
+      v.fill(3, 3, 12, 19, -2, 1, c);
+      break;
+    case 'bun':
+      v.fill(-4, 3, 21, 21, -3, 2, c);
+      v.fill(-4, 3, 20, 20, -3, 1, c);
+      v.fill(0, 1, 22, 23, -2, -1, c);
+      break;
+    default: // short with fringe
+      v.fill(-4, 3, 21, 21, -3, 2, c);
+      v.fill(-4, 3, 20, 20, -3, 1, c);
+      v.fill(-4, 3, 14, 19, -3, -3, c);
+      v.fill(-4, -4, 17, 19, -2, 1, c);
+      v.fill(3, 3, 17, 19, -2, 1, c);
+      v.fill(-4, 3, 20, 20, 2, 2, c);
+  }
+}
+
+function face(v, f, brow) {
+  if (f.eyes === 'sun') {
+    v.fill(-3, -2, 16, 17, 3, 3, COL.lens);
+    v.fill(1, 2, 16, 17, 3, 3, COL.lens);
+    v.put(-1, 17, 3, COL.frame);
+    v.put(0, 17, 3, COL.frame);
+  } else if (f.eyes !== 'none') {
+    v.fill(-3, -2, 16, 17, 3, 3, COL.white);
+    v.fill(1, 2, 16, 17, 3, 3, COL.white);
+    v.put(-2, 16, 4, COL.pupil);
+    v.put(1, 16, 4, COL.pupil);
+    v.put(-3, 17, 4, COL.white);
+    v.put(2, 17, 4, COL.white);
+  }
+  // brows and nose and mouth
+  if (f.eyes !== 'none') {
+    v.fill(-3, -2, 18, 18, 3, 3, brow);
+    v.fill(1, 2, 18, 18, 3, 3, brow);
+  }
+  v.put(0, 16, 3, COL.skin);
+  v.fill(-1, 0, 14, 14, 3, 3, COL.mouth);
+  if (f.blush) {
+    v.fill(-3, -3, 15, 15, 2, 2, COL.blush);
+    v.fill(2, 2, 15, 15, 2, 2, COL.blush);
+  }
+  if (f.glasses) {
+    const gc = f.glassesColor || COL.frame;
+    for (let x = -4; x <= -1; x++) for (let y = 15; y <= 18; y++) {
+      if (!(x >= -3 && x <= -2 && y >= 16 && y <= 17)) v.put(x, y, 4, gc);
+    }
+    for (let x = 0; x <= 3; x++) for (let y = 15; y <= 18; y++) {
+      if (!(x >= 1 && x <= 2 && y >= 16 && y <= 17)) v.put(x, y, 4, gc);
+    }
+  }
+}
+
+// Shared body: legs, shoes, hips, torso, arms, hands, neck, head, hair, face
+function baseBody(v, o) {
+  const skin = COL.skin;
+  const sleeve = o.sleeve || o.shirt;
+  const gloves = o.gloves || skin;
+  // legs, shoes, hips
+  v.fill(-3, -1, 2, 5, -1, 1, o.pants);
+  v.fill(0, 2, 2, 5, -1, 1, o.pants);
+  v.fill(-3, -1, 0, 1, -1, 2, o.shoes);
+  v.fill(0, 2, 0, 1, -1, 2, o.shoes);
+  v.fill(-3, 2, 6, 6, -1, 1, o.pants);
+  // torso
+  v.fill(-3, 2, 7, 12, -1, 1, o.shirt);
+  // arms and hands
+  v.fill(-5, -4, 9, 12, -1, 1, sleeve);
+  v.fill(3, 4, 9, 12, -1, 1, sleeve);
+  v.fill(-5, -4, 5, 8, -1, 1, skin);
+  v.fill(3, 4, 5, 8, -1, 1, skin);
+  v.fill(-5, -4, 3, 4, -1, 1, gloves);
+  v.fill(3, 4, 3, 4, -1, 1, gloves);
+  // neck and head
+  v.fill(-1, 0, 13, 13, -1, 1, skin);
+  v.fill(-4, 3, 14, 21, -3, 2, skin);
+  v.fill(-5, -5, 16, 17, -1, 0, skin);
+  v.fill(4, 4, 16, 17, -1, 0, skin);
+  if (o.hair) hairStyle(v, o.hairStyle || 'short', o.hair);
+  face(v, o.face || {}, o.brow || o.hair || COL.hair);
+}
+
+// Helmet: a shell around the head, leaving the face area for a visor
+function helmetShell(v, c) {
+  for (let x = -5; x <= 4; x++)
+    for (let y = 14; y <= 22; y++)
+      for (let z = -4; z <= 3; z++) {
+        const insideHead = x >= -4 && x <= 3 && y >= 14 && y <= 21 && z >= -3 && z <= 2;
+        if (!insideHead) v.put(x, y, z, c);
+      }
+}
+
+// =====================================================
+// The 14 characters
+// =====================================================
+const CHARS = [
+  { name: 'Pop Idol', build(v) {
+    // Gold jacket (your list) with the bible's pink and purple trim, silver hair and mic, pink sneakers
+    baseBody(v, { shirt: COL.gold, sleeve: COL.gold, pants: COL.black, shoes: COL.pink, hair: COL.plat, hairStyle: 'spiky', face: { eyes: 'normal' } });
+    v.fill(0, 0, 7, 12, 2, 2, COL.violet);          // purple zip
+    v.fill(-5, -4, 10, 10, -1, 1, COL.pink);        // pink cuff stripes
+    v.fill(3, 4, 10, 10, -1, 1, COL.pink);
+    v.fill(4, 4, 5, 6, 2, 2, COL.violet);           // mic handle
+    v.fill(4, 5, 7, 8, 2, 2, COL.silver);           // silver mic head
+  }},
+  { name: 'Action Hero', build(v) {
+    // Black outfit and buzz cut with sunglasses (your list), plus the bible's olive tactical vest, black gloves, utility belt
+    baseBody(v, { shirt: COL.black, pants: 0x2a2d36, shoes: COL.black, gloves: COL.black, hair: 0x3a2418, hairStyle: 'buzz', face: { eyes: 'sun' } });
+    v.fill(-2, 2, 7, 12, 2, 2, COL.olive);          // tactical vest front
+    v.put(-2, 9, 3, COL.orange);                    // vest pockets
+    v.put(1, 9, 3, COL.orange);
+    v.fill(-3, 2, 7, 7, -1, 2, COL.charcoal);       // utility belt
+    v.put(-1, 6, 2, COL.orange);                    // belt pouch
+  }},
+  { name: 'Rapper', build(v) {
+    // Black hoodie and gold chain (your list), red cap, red chunky sneakers (bible)
+    baseBody(v, { shirt: COL.hoodie, pants: COL.jeans, shoes: COL.red, hair: 0x1a1a1a, hairStyle: 'short', face: { eyes: 'normal' } });
+    v.fill(-2, 1, 7, 8, 2, 2, 0x242424);            // hoodie pocket
+    v.fill(-4, 3, 13, 14, -3, -3, COL.hoodie);      // hood at the back of the neck
+    v.fill(-2, 1, 12, 12, 2, 2, COL.gold);          // gold chain
+    v.put(-1, 11, 3, COL.gold);                     // pendant
+    v.fill(-4, 3, 22, 23, -3, 2, COL.red);          // cap crown
+    v.fill(-4, 3, 22, 22, 3, 4, COL.red);           // cap brim
+    v.put(0, 23, 3, COL.white);                     // cap logo
+  }},
+  { name: 'Sports Star', build(v) {
+    // Blue athletic jersey with white and red trim, wristbands, trophy (your list), white shorts
+    baseBody(v, { shirt: COL.blue, sleeve: COL.blue, pants: COL.white, shoes: COL.white, hair: 0x5a3322, hairStyle: 'short', face: { eyes: 'normal', blush: true } });
+    v.fill(-4, 3, 20, 20, -3, 2, COL.white);        // headband
+    v.fill(-1, 0, 12, 12, 2, 2, COL.white);         // jersey collar
+    v.fill(-3, 2, 7, 7, -1, 2, COL.red);            // hem stripe
+    v.fill(-5, -4, 11, 11, -1, 1, COL.red);         // sleeve stripes
+    v.fill(3, 4, 11, 11, -1, 1, COL.red);
+    v.fill(-5, -4, 5, 5, -1, 1, COL.white);         // wristbands
+    v.fill(3, 4, 5, 5, -1, 1, COL.white);
+    v.fill(3, 4, 5, 5, 2, 2, COL.gold);             // trophy base
+    v.fill(3, 4, 6, 7, 2, 2, COL.gold);             // trophy cup
+    v.put(2, 6, 2, COL.gold);
+    v.put(5, 6, 2, COL.gold);
+  }},
+  { name: 'Fashion Designer', build(v) {
+    // Beige layered blazer, burgundy scarf, glasses, measuring tape, sketchbook
+    baseBody(v, { shirt: COL.beige, pants: COL.slate, shoes: COL.black, hair: 0x2b2b30, hairStyle: 'slick', face: { eyes: 'normal', glasses: true, glassesColor: COL.frame, blush: true } });
+    v.fill(-1, 0, 11, 11, 2, 2, COL.black);         // black inner top
+    v.fill(-1, 0, 12, 12, 2, 2, COL.burgundy);      // burgundy scarf
+    v.fill(-2, -2, 9, 11, 2, 2, COL.black);         // black lapels
+    v.fill(1, 1, 9, 11, 2, 2, COL.black);
+    v.fill(-2, 1, 8, 8, 2, 2, COL.white);           // measuring tape across the chest
+    v.fill(-6, -5, 4, 8, 2, 2, COL.burgundy);       // sketchbook cover
+    v.fill(-6, -5, 6, 6, 3, 3, COL.pad);            // sketchbook pages
+  }},
+  { name: 'Stand-up Comic', build(v) {
+    // Navy blazer (your list) with the bible's yellow shirt, purple tie, teal trousers, spiky purple hair, handheld mic
+    baseBody(v, { shirt: COL.navy, pants: COL.teal, shoes: COL.black, hair: COL.violet, hairStyle: 'spiky', face: { eyes: 'normal' } });
+    v.fill(-1, 0, 11, 12, 2, 2, COL.yellow);        // yellow shirt
+    v.fill(0, 0, 9, 11, 3, 3, COL.violet);          // purple tie
+    v.fill(-2, -2, 9, 11, 2, 2, COL.yellow);        // yellow pocket squares
+    v.fill(4, 4, 5, 6, 2, 2, COL.teal);             // mic handle
+    v.fill(4, 4, 7, 7, 2, 2, COL.silver);           // mic head
+  }},
+  { name: 'Film Director', build(v) {
+    // Cap (your list) in charcoal with a red scarf, headset, clapperboard (your list), camera (bible)
+    baseBody(v, { shirt: COL.charcoal, pants: COL.black, shoes: COL.black, hair: 0x4a3426, hairStyle: 'short', face: { eyes: 'normal' } });
+    v.fill(-1, 0, 12, 12, 2, 2, COL.red);           // red scarf
+    v.fill(-4, 3, 22, 23, -3, 2, COL.charcoal);     // cap crown
+    v.fill(-4, 3, 22, 22, 3, 4, COL.black);         // cap brim
+    v.fill(-5, -5, 14, 17, -1, 0, COL.black);       // headset cups
+    v.fill(4, 4, 14, 17, -1, 0, COL.black);
+    v.fill(-7, -6, 4, 8, 2, 2, COL.black);          // clapperboard
+    v.fill(-7, -6, 6, 6, 2, 2, COL.white);          // clapper stripe
+    v.fill(4, 5, 4, 5, 2, 2, COL.charcoal);         // camera body
+    v.put(5, 4, 3, COL.visor);                      // camera lens
+  }},
+  { name: 'Influencer', build(v) {
+    // Pink hoodie and bun (your list), lavender accents, white headphones, phone (both from the bible)
+    baseBody(v, { shirt: COL.pink, sleeve: COL.lavender, pants: COL.blue, shoes: COL.white, hair: COL.chest, hairStyle: 'bun', face: { eyes: 'normal', blush: true } });
+    v.fill(-2, 1, 7, 8, 2, 2, COL.lavender);        // hoodie pocket
+    v.put(-1, 10, 2, COL.white);                    // drawstrings
+    v.put(0, 10, 2, COL.white);
+    v.fill(-5, -5, 15, 17, -1, 0, COL.white);       // headphone cups
+    v.fill(4, 4, 15, 17, -1, 0, COL.white);
+    v.fill(4, 4, 4, 5, 2, 2, COL.black);            // phone
+    v.fill(4, 4, 4, 5, 3, 3, COL.neon);             // phone screen
+  }},
+  { name: 'Rock Guitarist', build(v) {
+    // Long hair and sunglasses with a guitar (your list), black leather jacket with silver studs, red guitar (bible)
+    baseBody(v, { shirt: COL.leather, pants: COL.jeans, shoes: COL.black, hair: 0x1d1412, hairStyle: 'long', face: { eyes: 'sun' } });
+    v.fill(0, 0, 7, 12, 2, 2, COL.silver);          // jacket zip
+    v.put(-2, 11, 3, COL.silver);                   // studs
+    v.put(1, 11, 3, COL.silver);
+    v.fill(4, 5, 3, 6, 2, 2, COL.red);              // guitar body
+    v.fill(5, 5, 7, 10, 2, 2, COL.brown);           // guitar neck
+    v.fill(5, 5, 11, 11, 2, 2, COL.silver);         // headstock
+  }},
+  { name: 'Chess Champion', build(v) {
+    // Glasses and a chess-piece accessory (your list and bible), dark green vest with cream shirt (bible)
+    baseBody(v, { shirt: COL.cream, sleeve: COL.cream, pants: COL.navy2, shoes: COL.black, hair: 0x6f6f78, hairStyle: 'slick', face: { eyes: 'normal', glasses: true } });
+    v.fill(-2, 1, 7, 12, 2, 2, COL.green);          // green vest front
+    v.fill(-5, -4, 5, 5, 2, 2, COL.gold);           // gold king: base
+    v.fill(-5, -4, 6, 7, 2, 2, COL.gold);           // body
+    v.fill(-5, -4, 8, 8, 2, 2, COL.gold);           // crown
+    v.put(-5, 9, 2, COL.gold);                      // cross
+    v.put(-5, 10, 2, COL.gold);
+    v.put(-6, 10, 2, COL.gold);
+    v.put(-4, 10, 2, COL.gold);
+  }},
+  { name: 'Astronaut', build(v) {
+    // White suit and helmet (your list), navy sleeve panels, orange chest panel and tank band (bible)
+    baseBody(v, { shirt: COL.suit, pants: COL.suit, shoes: COL.suitBoot, face: { eyes: 'none' } });
+    v.fill(-5, -4, 9, 12, -1, 1, COL.navy);         // navy sleeve panels
+    v.fill(3, 4, 9, 12, -1, 1, COL.navy);
+    v.fill(-2, 1, 8, 10, 2, 2, COL.orange);         // orange chest panel
+    v.put(-2, 11, 2, COL.navy);
+    v.fill(-3, 2, 7, 11, -3, -2, COL.suitGrey);     // oxygen tank
+    v.fill(-3, 2, 9, 9, -3, -3, COL.orange);        // tank band
+    v.fill(-1, -1, 12, 13, -3, -3, COL.suitGrey);   // hose
+    helmetShell(v, COL.suit);
+    v.fill(-3, 2, 15, 20, 3, 3, COL.visor);         // visor
+  }},
+  { name: 'TV Chef', build(v) {
+    // Chef's hat and whisk (your list), white jacket with buttons, black apron and red neckerchief (bible)
+    baseBody(v, { shirt: COL.white, pants: COL.black, shoes: COL.black, face: { eyes: 'normal' }, brow: COL.hair });
+    v.put(-2, 11, 3, COL.black);                    // double-breasted buttons
+    v.put(-2, 9, 3, COL.black);
+    v.put(1, 11, 3, COL.black);
+    v.put(1, 9, 3, COL.black);
+    v.fill(-1, 0, 12, 12, 2, 2, COL.red);           // neckerchief
+    v.fill(-2, 1, 6, 8, 2, 2, COL.black);           // apron
+    v.fill(-4, 3, 21, 21, -3, 2, COL.white);        // hat band
+    v.fill(-5, 4, 22, 23, -3, 2, COL.white);        // hat puff
+    v.fill(-4, 3, 24, 24, -2, 1, COL.white);        // hat top
+    v.fill(4, 4, 5, 6, 2, 2, COL.wood);             // whisk handle
+    v.fill(4, 5, 7, 8, 2, 2, COL.silver);           // whisk head
+  }},
+  { name: 'Race Driver', build(v) {
+    // Red racing suit and helmet (your list), geometric sponsor patches, black gloves, sporty boots (bible)
+    baseBody(v, { shirt: COL.red, pants: COL.red, shoes: COL.black, gloves: COL.black, face: { eyes: 'none' } });
+    v.fill(-5, -4, 11, 11, -1, 1, COL.white);       // sleeve stripes
+    v.fill(3, 4, 11, 11, -1, 1, COL.white);
+    v.fill(-2, -2, 9, 10, 2, 2, COL.white);         // geometric sponsor patches
+    v.fill(1, 1, 9, 10, 2, 2, COL.black);
+    helmetShell(v, COL.red);
+    for (let z = -4; z <= 3; z++) v.put(0, 22, z, COL.white); // helmet stripe
+    v.fill(-3, 2, 15, 20, 3, 3, COL.visorDark);     // dark visor
+    v.fill(-3, -1, 0, 0, -1, 2, COL.white);         // boot soles
+    v.fill(0, 2, 0, 0, -1, 2, COL.white);
+  }},
+  { name: 'Magician', build(v) {
+    // Top hat, wand, slicked hair (your list), long purple-lined coat with gold details (bible)
+    baseBody(v, { shirt: COL.coat, pants: COL.coat, shoes: COL.black, hair: 0xd8d8e0, hairStyle: 'slick', face: { eyes: 'normal' } });
+    v.fill(-1, 0, 7, 12, 2, 2, COL.white);          // shirt front
+    v.fill(-3, 2, 2, 6, 2, 2, COL.coat);            // long coat front
+    v.fill(-3, -3, 2, 6, 2, 2, COL.violet);         // coat lining edges
+    v.fill(2, 2, 2, 6, 2, 2, COL.violet);
+    v.put(-2, 9, 3, COL.gold);                      // gold buttons
+    v.put(1, 9, 3, COL.gold);
+    v.put(-1, 11, 3, COL.violet);                   // bow tie
+    v.put(0, 11, 3, COL.violet);
+    v.fill(-3, 2, 4, 6, -2, -2, COL.coat);          // coat tails
+    v.fill(-5, 4, 22, 22, -3, 2, COL.hatBlack);     // top hat brim
+    v.fill(-4, 3, 23, 26, -3, 2, COL.hatBlack);     // top hat crown
+    v.fill(-4, 3, 23, 23, -3, 2, COL.gold);         // gold hat band
+    v.fill(4, 4, 5, 7, 2, 2, COL.white);            // wand
+    v.put(4, 8, 2, COL.neon);                       // wand tip
+  }},
+];
+// =====================================================
+// HD turnaround: every original voxel is split into SUB x SUB x SUB
+// smaller rounded voxels. The character design is unchanged; the grid is finer.
+// =====================================================
+const SUB = 2;
+const VOXEL = 0.1;               // world size of one original voxel
+const VS = VOXEL / SUB;          // world size of one HD sub-voxel
+const NEIGH = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
+const VIEWS = [
+  { name: 'Front',     angle: 0 },
+  { name: 'Front 3/4', angle: -Math.PI / 4 },
+  { name: 'Left',      angle: Math.PI / 2 },
+  { name: 'Right',     angle: -Math.PI / 2 },
+  { name: 'Back',      angle: Math.PI }
+];
+const BAR_H = 76;
+
+// Rounded sub-voxel: a unit cube with bevelled edges and corners
+function roundedCubeGeometry(radius, segments) {
+  const g = new THREE.BoxGeometry(1, 1, 1, segments, segments, segments);
+  const inner = 0.5 - radius;
+  const p = g.attributes.position;
+  const v = new THREE.Vector3(), c = new THREE.Vector3(), d = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    c.set(
+      Math.min(Math.max(v.x, -inner), inner),
+      Math.min(Math.max(v.y, -inner), inner),
+      Math.min(Math.max(v.z, -inner), inner)
+    );
+    d.copy(v).sub(c);
+    if (d.lengthSq() > 0) { d.normalize().multiplyScalar(radius); v.copy(c).add(d); }
+    p.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+const cubeGeo = roundedCubeGeometry(0.14, 3);
+const discGeo = new THREE.CylinderGeometry(0.72, 0.76, 0.06, 40);
+
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.setScissorTest(true);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xeceef2);
+const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0xc9ccd6, 1.0));
+const key = new THREE.DirectionalLight(0xfff4e6, 1.2);
+key.position.set(3.5, 8, 6);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+Object.assign(key.shadow.camera, { left: -2.5, right: 2.5, top: 2.6, bottom: -1.4, near: 1, far: 30 });
+key.shadow.camera.updateProjectionMatrix();
+key.shadow.bias = -0.0006;
+scene.add(key);
+const fillLight = new THREE.DirectionalLight(0xbcd4ff, 0.4);
+fillLight.position.set(-4, 2, 4);
+scene.add(fillLight);
+const rimLight = new THREE.DirectionalLight(0xdbeafe, 0.6);
+rimLight.position.set(0, 4.5, -6.5);
+scene.add(rimLight);
+
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(12, 12), new THREE.ShadowMaterial({ opacity: 0.22 }));
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+const model = new THREE.Group();
+scene.add(model);
+const dummy = new THREE.Object3D();
+
+function clearModel() {
+  while (model.children.length) {
+    const child = model.children.pop();
+    if (child.material) child.material.dispose();
+  }
+}
+
+function buildModel(idx) {
+  clearModel();
+  const v = new Vox();
+  CHARS[idx].build(v);
+
+  // Subdivide every original voxel into SUB^3 HD sub-voxels
+  const hd = new Map();
+  for (const [k, c] of v.m) {
+    const [x, y, z] = k.split(',').map(Number);
+    for (let a = 0; a < SUB; a++)
+      for (let b = 0; b < SUB; b++)
+        for (let e = 0; e < SUB; e++)
+          hd.set((x * SUB + a) + ',' + (y * SUB + b) + ',' + (z * SUB + e), c);
+  }
+
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  const parsed = [];
+  for (const [k, c] of hd) {
+    const [x, y, z] = k.split(',').map(Number);
+    minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+    minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+    parsed.push({ x, y, z, c });
+  }
+  const cx = (minX + maxX) / 2;
+  const cz = (minZ + maxZ) / 2;
+
+  const byColor = new Map();
+  for (const p of parsed) {
+    let occ = 0;
+    for (const [dx, dy, dz] of NEIGH) if (hd.has((p.x + dx) + ',' + (p.y + dy) + ',' + (p.z + dz))) occ++;
+    const ao = Math.max(0.7, 1 - 0.035 * occ);
+    if (!byColor.has(p.c)) byColor.set(p.c, []);
+    byColor.get(p.c).push({ ...p, ao });
+  }
+
+  for (const [c, list] of byColor) {
+    const mat = new THREE.MeshStandardMaterial({ color: c, roughness: 0.42, metalness: 0.05 });
+    const im = new THREE.InstancedMesh(cubeGeo, mat, list.length);
+    list.forEach((p, i) => {
+      dummy.position.set((p.x - cx) * VS, p.y * VS + VS / 2, (p.z - cz) * VS);
+      dummy.scale.setScalar(VS * 0.995);
+      dummy.updateMatrix();
+      im.setMatrixAt(i, dummy.matrix);
+      im.setColorAt(i, new THREE.Color(p.ao, p.ao, p.ao));
+    });
+    im.instanceMatrix.needsUpdate = true;
+    im.instanceColor.needsUpdate = true;
+    im.castShadow = true;
+    im.receiveShadow = true;
+    model.add(im);
+  }
+
+  const disc = new THREE.Mesh(discGeo, new THREE.MeshStandardMaterial({ color: 0xe1e4ec, roughness: 0.75, metalness: 0.02 }));
+  disc.position.y = -0.03;
+  disc.receiveShadow = true;
+  model.add(disc);
+}
+
+const bar = document.getElementById('bar');
+const title = document.getElementById('title');
+const buttons = CHARS.map((ch, i) => {
+  const b = document.createElement('button');
+  b.textContent = ch.name;
+  b.addEventListener('click', () => select(i));
+  bar.appendChild(b);
+  return b;
+});
+
+function select(i) {
+  buildModel(i);
+  buttons.forEach((b, j) => b.classList.toggle('on', j === i));
+  title.textContent = CHARS[i].name + ' (HD)';
+}
+
+function render() {
+  const W = window.innerWidth, H = window.innerHeight;
+  renderer.setSize(W, H);
+  renderer.setClearColor(0xeceef2, 1);
+  renderer.clear();
+  const vw = W / VIEWS.length;
+  const vh = H - BAR_H;
+  const aspect = vw / vh;
+  const dist = Math.max(5.8, 1.6 / (0.268 * aspect));
+  camera.aspect = aspect;
+  camera.updateProjectionMatrix();
+  camera.position.set(0, 1.25, dist);
+  camera.lookAt(0, 1.1, 0);
+  VIEWS.forEach((view, i) => {
+    renderer.setViewport(i * vw, BAR_H, vw, vh);
+    renderer.setScissor(i * vw, BAR_H, vw, vh);
+    model.rotation.y = view.angle;
+    renderer.render(scene, camera);
+  });
+}
+
+window.addEventListener('resize', render);
+function animate() {
+  requestAnimationFrame(animate);
+  render();
+}
+select(0);
+animate();
+
+</script>
+</body>
+</html>

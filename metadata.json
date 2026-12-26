@@ -1,0 +1,6 @@
+{
+  "name": "CoinDrop Vending",
+  "description": "A tactile interactive vending machine mini app with coin insertion, change calculation, live inventory, sound effects, and Telegram WebApp support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

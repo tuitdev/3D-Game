@@ -1,7 +1,14 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { CITY_OCCUPATIONS, CITY_BUILDINGS, CITY_ROAD_RECTS, DISTRICT_MAP, getBuildingDef, validateCityWorld } from '../data/citySimulation';
+import {
+  CITY_OCCUPATIONS,
+  CITY_BUILDINGS,
+  CITY_ROAD_RECTS,
+  DISTRICT_MAP,
+  getBuildingDef,
+  validateCityWorld,
+} from '../data/citySimulation';
 import { MIN_SPEND_BALANCE_CENTS, formatWholeDollars } from '../data/economyConfig';
 import { getCityPlace, getItemByCode, SLOT_CODES } from '../data/inventory';
 import { worldAssetRegistry } from '../data/worldAssetLibrary';
@@ -176,12 +183,33 @@ const LIGHTING_PRESETS: Record<LightingPreset, LightingValues> = {
   },
 };
 
+const INTERACTIVE_TAGS = new Set<InteractiveTarget>([
+  'machine',
+  'crate',
+  'tipjar',
+  'jukebox',
+  'litter',
+  'customer',
+  'door',
+  'fountain',
+  'market',
+  'arcade',
+  'cafe',
+  'home',
+  'building_door',
+  'interior_door',
+  'mystery_crate',
+]);
+
 const _targetCamPos = new THREE.Vector3();
 const _targetLookAt = new THREE.Vector3();
 const _currentLookAt = new THREE.Vector3(-1.8, 1.9, -1.2);
 const _pointer = new THREE.Vector2();
 const _centerNdc = new THREE.Vector2(0, 0);
 const _raycaster = new THREE.Raycaster();
+const _groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const _groundHit = new THREE.Vector3();
+const _shopBox = new THREE.Box3(new THREE.Vector3(-11, 0, -4), new THREE.Vector3(11, 6.8, 8.5));
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
 const _targetBg = new THREE.Color(LIGHTING_PRESETS.night.bg);
 const _targetHemiSky = new THREE.Color(LIGHTING_PRESETS.night.hemiSky);
@@ -224,8 +252,7 @@ function moveRigToward(
   const step = Math.min(dist, speed * dt);
   rig.root.position.x += (dx / dist) * step;
   rig.root.position.z += (dz / dist) * step;
-  const targetAngle = Math.atan2(dx, dz);
-  rig.root.rotation.y = targetAngle;
+  rig.root.rotation.y = Math.atan2(dx, dz);
 
   const stride = Math.sin(nowMs * 0.012) * 0.52;
   rig.legL.rotation.x = stride;
@@ -297,7 +324,6 @@ export class VendingShopScene {
   private mysteryCrateActive = false;
   private mysteryCrateTimer = 26;
 
-  // Working animated crew NPCs!
   private clerkNpc: ChibiRig | null = null;
   private clerkPhase: 'idle' | 'to_machine' | 'operating' | 'to_counter' = 'idle';
   private clerkTimer = 2.0;
@@ -365,6 +391,7 @@ export class VendingShopScene {
   private litters: LitterEntity[] = [];
   private popups: FloatingPopup[] = [];
   private staticInteractiveRoots: THREE.Object3D[] = [];
+  private dynamicInteractiveRoots: THREE.Object3D[] = [];
 
   private dropMesh: THREE.Mesh | null = null;
   private dropVy = 0;
@@ -446,10 +473,12 @@ export class VendingShopScene {
   private lastEditorSelectionKey = '';
   private lastArmedAssetIdState: string | null = null;
 
-  private frameId = 0;
+  private rafId: number | null = null;
+  private softwareTimerId: number | null = null;
   private disposed = false;
   private prevTime = 0;
   private resizeObserver: ResizeObserver;
+  private nearestDoorBuilding: { id: BuildingId; label: string } | null = null;
 
   constructor(
     container: HTMLElement,
@@ -537,7 +566,6 @@ export class VendingShopScene {
     this.warmPool.position.set(1.2, 3.8, -0.4);
     this.scene.add(this.warmPool);
 
-    // Build interior storefront + connected 275-building 3D City & Vatican World!
     this.collision = new WorldCollisionIndex();
     this.interiorManager = new UniversalInteriorManager(this.scene, this.anisotropy);
     this.storefront = buildStorefront(this.scene, this.anisotropy, this.shadowTex);
@@ -564,7 +592,6 @@ export class VendingShopScene {
     this.player.root.add(this.flyRing);
     this.scene.add(this.player.root);
 
-    // Golden Mystery Crate drop in Plaza (glowing box + sky beam)
     const crateBuild = this.buildMysteryCrate();
     this.mysteryCrateGroup = crateBuild.group;
     this.mysteryCrateBox = crateBuild.box;
@@ -573,7 +600,6 @@ export class VendingShopScene {
     this.mysteryCrateGroup.visible = false;
     this.scene.add(this.mysteryCrateGroup);
 
-    // Persistent City Simulation Engine (166 citizens, 75 homes, 32 occupations, 275 buildings!)
     this.citySim = new CitySimulation(initialCitySim, {
       onCitizenEnterVendingShop: (citizen) => {
         if (!this.citySim.isBuildingOpen('shop')) {
@@ -589,7 +615,6 @@ export class VendingShopScene {
     });
     this.wireHybridCitySync();
 
-    // Build 3D World Editor helpers (TransformControls gizmo, alignment grid, placement ghost)
     this.editorGridHelper = new THREE.GridHelper(360, 180, 0x38bdf8, 0x334155);
     this.editorGridHelper.position.set(0, 0.03, 115);
     this.editorGridHelper.visible = false;
@@ -618,24 +643,20 @@ export class VendingShopScene {
     this.setupTransformControlsEvents();
     this.wireWorldEditorSync();
 
-    // Build 6 real, accessible, uniquely furnished 3D residential home interiors!
     this.homeInteriors = buildHomeInteriors(this.scene, this.anisotropy);
 
-    // Sync initial open/closed visual state for storefront + every city building
     this.storefront.setShopOpenState(this.citySim.isBuildingOpen('shop'));
-    CITY_BUILDINGS.forEach((b) => {
+    for (const b of CITY_BUILDINGS) {
       if (b.id !== 'shop') {
         this.city.setBuildingOpenState(b.id, this.citySim.isBuildingOpen(b.id));
       }
-    });
+    }
 
     this.camera.position.set(this.player.root.position.x, 2.08, this.player.root.position.z);
     _euler.set(this.pitch, this.yaw, 0, 'YXZ');
     this.camera.quaternion.setFromEuler(_euler);
 
-    // Invite 2 real persistent citizens right away so the shop feels welcoming at 07:30!
     this.citySim.inviteShoppersToVending(2);
-
     this.rebuildStaticInteractiveRoots();
 
     if (!this.isSoftwareGl) {
@@ -650,7 +671,9 @@ export class VendingShopScene {
     this.resizeObserver.observe(this.container);
 
     this.emitSnapshot(true);
-    this.installQaBridge();
+    if (import.meta.env.DEV) {
+      this.installQaBridge();
+    }
     this.prevTime = performance.now();
     this.scheduleNextFrame();
   }
@@ -703,8 +726,13 @@ export class VendingShopScene {
         };
       },
       getInteriorFloorY: (x: number, z: number) => this.collision.getInteriorFloorY(x, z),
-      resolveMove: (x: number, z: number, inside: boolean, bounds?: { xMin: number; xMax: number; zMin: number; zMax: number }, playerY = 0) =>
-        this.collision.resolveCircleMove(x, z, 0.48, inside, bounds, playerY),
+      resolveMove: (
+        x: number,
+        z: number,
+        inside: boolean,
+        bounds?: { xMin: number; xMax: number; zMin: number; zMax: number },
+        playerY = 0
+      ) => this.collision.resolveCircleMove(x, z, 0.48, inside, bounds, playerY),
       teleportBuilding: (id: string) => this.teleportToBuilding(id),
       teleportDistrict: (id: DistrictId) => this.teleportToDistrict(id),
       teleportPlace: (id: CityPlaceId) => this.teleportToPlace(id),
@@ -846,12 +874,19 @@ export class VendingShopScene {
     if (this.activeInterior) {
       return this.activeInterior.interactiveRoots;
     }
-    const roots: THREE.Object3D[] = [...this.staticInteractiveRoots];
+    const roots = this.dynamicInteractiveRoots;
+    roots.length = 0;
+    for (let i = 0; i < this.staticInteractiveRoots.length; i++) {
+      roots.push(this.staticInteractiveRoots[i]);
+    }
     if (this.mysteryCrateActive) roots.push(this.mysteryCrateGroup);
-    this.litters.forEach((l) => roots.push(l.mesh));
-    this.customers.forEach((c) => {
+    for (let i = 0; i < this.litters.length; i++) {
+      roots.push(this.litters[i].mesh);
+    }
+    for (let i = 0; i < this.customers.length; i++) {
+      const c = this.customers[i];
       if (c.stage === 'queue' || c.stage === 'entering') roots.push(c.rig.root);
-    });
+    }
     this.citizenRigs.forEach((rig) => {
       if (rig.root.visible) roots.push(rig.root);
     });
@@ -865,49 +900,33 @@ export class VendingShopScene {
     if (hits.length === 0) {
       this.lastAimHomeId = null;
       this.lastAimBuildingId = null;
+      this.lastAimCitizenId = null;
       return null;
     }
     for (const hit of hits) {
       let cur: THREE.Object3D | null = hit.object;
       while (cur) {
-        const tag = cur.userData?.interactive;
-        if (
-          tag === 'machine' ||
-          tag === 'crate' ||
-          tag === 'tipjar' ||
-          tag === 'jukebox' ||
-          tag === 'litter' ||
-          tag === 'customer' ||
-          tag === 'door' ||
-          tag === 'fountain' ||
-          tag === 'market' ||
-          tag === 'arcade' ||
-          tag === 'cafe' ||
-          tag === 'home' ||
-          tag === 'building_door' ||
-          tag === 'interior_door' ||
-          tag === 'mystery_crate'
-        ) {
+        const tag = cur.userData?.interactive as InteractiveTarget | undefined;
+        if (tag && INTERACTIVE_TAGS.has(tag)) {
           this.lastAimHomeId =
             tag === 'home' ? (cur.userData.homeId ?? cur.userData.homeExitId ?? null) : null;
           this.lastAimBuildingId =
             tag === 'building_door' ? (cur.userData.buildingId ?? null) : null;
-          this.lastAimCitizenId =
-            tag === 'customer' ? (cur.userData.citizenId ?? null) : null;
+          this.lastAimCitizenId = tag === 'customer' ? (cur.userData.citizenId ?? null) : null;
           return {
             target: tag,
             meta:
               tag === 'litter'
                 ? { litterId: cur.userData.litterId }
                 : tag === 'home'
-                ? { homeId: cur.userData.homeId, homeExitId: cur.userData.homeExitId }
-                : tag === 'building_door'
-                ? { buildingId: cur.userData.buildingId, homeId: cur.userData.homeId }
-                : tag === 'interior_door'
-                ? { doorId: cur.userData.doorId }
-                : tag === 'customer' && cur.userData.citizenId
-                ? { citizenId: cur.userData.citizenId }
-                : undefined,
+                  ? { homeId: cur.userData.homeId, homeExitId: cur.userData.homeExitId }
+                  : tag === 'building_door'
+                    ? { buildingId: cur.userData.buildingId, homeId: cur.userData.homeId }
+                    : tag === 'interior_door'
+                      ? { doorId: cur.userData.doorId }
+                      : tag === 'customer' && cur.userData.citizenId
+                        ? { citizenId: cur.userData.citizenId }
+                        : undefined,
           };
         }
         cur = cur.parent;
@@ -969,11 +988,9 @@ export class VendingShopScene {
       this.dragMoved += Math.hypot(dx, dy);
 
       if (event.buttons === 2 || event.buttons === 4 || event.shiftKey || event.altKey) {
-        // Right/Middle drag orbits editor camera
         this.editorCameraYaw -= dx * 0.0055;
         this.editorCameraPitch = THREE.MathUtils.clamp(this.editorCameraPitch + dy * 0.0045, 0.25, 1.38);
       } else {
-        // Left drag pans across terrain proportional to zoom distance
         const panScale = this.editorCameraDist * 0.0018;
         const cosY = Math.cos(this.editorCameraYaw);
         const sinY = Math.sin(this.editorCameraYaw);
@@ -1008,12 +1025,12 @@ export class VendingShopScene {
       return;
     }
 
-    // Update live 3D placement ghost preview when placing an asset from Library
     if (this.editorActive && this.armedAssetId) {
       this.updateEditorPlacementGhost(event);
       this.renderer.domElement.style.cursor = 'crosshair';
       return;
-    } else if (this.editorGhostMesh.visible) {
+    }
+    if (this.editorGhostMesh.visible) {
       this.editorGhostMesh.visible = false;
     }
 
@@ -1046,44 +1063,40 @@ export class VendingShopScene {
       // Ignore
     }
 
-    if (wasClick) {
-      if (this.editorActive && this.armedAssetId) {
-        this.handlePlaceArmedAssetAtPointer(event);
+    if (!wasClick) return;
+
+    if (this.editorActive && this.armedAssetId) {
+      this.handlePlaceArmedAssetAtPointer(event);
+      return;
+    }
+    if (this.editorActive) {
+      this.handleEditorSelectAtPointer(event);
+      return;
+    }
+    if (this.placementBlueprintId) {
+      const hitPt = this.getGroundRayPoint(event, 360);
+      if (hitPt) {
+        const px = THREE.MathUtils.clamp(hitPt.x, -160, 160);
+        const pz = THREE.MathUtils.clamp(hitPt.z, 6, 236);
+        const distId = this.inferDistrictAt(px, pz) ?? this.placementDistrictId;
+        const res = this.citySim.startConstruction(this.placementBlueprintId, distId, px, pz);
+        this.placementBlueprintId = null;
+        this.spawnFloatingText(
+          res.ok ? 'CONSTRUCTION STARTED!' : 'PLOT BLOCKED',
+          'center',
+          res.ok ? '#38bdf8' : '#fb7185'
+        );
+        this.callbacks.onPlacementComplete?.({ ok: res.ok, message: res.message });
+        this.emitSnapshot(true);
         return;
       }
-      if (this.editorActive) {
-        this.handleEditorSelectAtPointer(event);
-        return;
+    }
+    const hit = this.raycastInteractive(event);
+    if (hit) {
+      if (hit.meta?.citizenId) {
+        this.selectCitizen(hit.meta.citizenId);
       }
-      if (this.placementBlueprintId) {
-        const rect = this.renderer.domElement.getBoundingClientRect();
-        if (rect.width > 0 && rect.height > 0) {
-          _pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-          _pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
-          _raycaster.setFromCamera(_pointer, this.camera);
-          _raycaster.far = 360;
-          const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-          const hitPt = new THREE.Vector3();
-          if (_raycaster.ray.intersectPlane(groundPlane, hitPt)) {
-            const px = THREE.MathUtils.clamp(hitPt.x, -160, 160);
-            const pz = THREE.MathUtils.clamp(hitPt.z, 6, 236);
-            const distId = this.inferDistrictAt(px, pz) ?? this.placementDistrictId;
-            const res = this.citySim.startConstruction(this.placementBlueprintId, distId, px, pz);
-            this.placementBlueprintId = null;
-            this.spawnFloatingText(res.ok ? 'CONSTRUCTION STARTED!' : 'PLOT BLOCKED', 'center', res.ok ? '#38bdf8' : '#fb7185');
-            this.callbacks.onPlacementComplete?.({ ok: res.ok, message: res.message });
-            this.emitSnapshot(true);
-            return;
-          }
-        }
-      }
-      const hit = this.raycastInteractive(event);
-      if (hit) {
-        if (hit.meta?.citizenId) {
-          this.selectCitizen(hit.meta.citizenId);
-        }
-        this.callbacks.onInteract3D?.(hit.target, hit.meta);
-      }
+      this.callbacks.onInteract3D?.(hit.target, hit.meta);
     }
   };
 
@@ -1223,13 +1236,13 @@ export class VendingShopScene {
   public triggerEmote(): number {
     this.emoteTimer = 1.4;
     let boosted = 0;
-    this.customers.forEach((c) => {
+    for (const c of this.customers) {
       if (c.stage === 'queue' || c.stage === 'entering') {
         c.patience = Math.min(100, c.patience + 15);
         c.lastBubbleStep = -1;
         boosted += 1;
       }
-    });
+    }
     this.spawnFloatingText(boosted > 0 ? 'HEY! +15% PATIENCE' : 'WOOT!', 'center', '#38bdf8');
     return boosted;
   }
@@ -1237,7 +1250,6 @@ export class VendingShopScene {
   public spawnMysteryCrate(): boolean {
     if (this.mysteryCrateActive) return false;
     this.mysteryCrateActive = true;
-    // Alternate between Plaza center and storefront side so drops stay exciting
     const spot = Math.random() < 0.55 ? [14.2, 6.4] : [-5.2, 10.6];
     this.mysteryCratePos.set(spot[0], 0, spot[1]);
     this.mysteryCrateGroup.position.copy(this.mysteryCratePos);
@@ -1254,7 +1266,7 @@ export class VendingShopScene {
     this.mysteryCrateTimer = 50 + Math.random() * 25;
     const roll = Math.random();
     if (roll < 0.55) {
-      const cashCents = 300 + Math.floor(Math.random() * 701); // $3.00 - $10.00
+      const cashCents = 300 + Math.floor(Math.random() * 701);
       this.spawnFloatingText(`+$${(cashCents / 100).toFixed(2)}!`, 'mystery_crate', '#4ade80');
       this.emitSnapshot(true);
       return { cashCents, gems: 0, boostSec: 0 };
@@ -1285,23 +1297,28 @@ export class VendingShopScene {
     this.setWorldEditorActive(false);
     this.clearEditorSelection();
     this.city.clearPlacedObjects();
-    CITY_BUILDINGS.forEach((b) => this.city.restoreBaseBuilding(b));
+    for (const b of CITY_BUILDINGS) this.city.restoreBaseBuilding(b);
     this.mysteryCrateActive = false;
     this.mysteryCrateGroup.visible = false;
     this.mysteryCrateTimer = 26;
     this.alienPortalTimer = 0;
+
     this.citizenRigs.forEach((rig) => {
       this.scene.remove(rig.root);
       disposeChibiRig(rig);
     });
     this.citizenRigs.clear();
-    this.customers.forEach((c) => {
+    this.citizenVisualPos.clear();
+    this.citizenPushVel.clear();
+
+    for (const c of this.customers) {
       this.scene.remove(c.rig.root);
       c.bubbleTex.dispose();
       (c.bubbleSprite.material as THREE.Material).dispose();
       disposeChibiRig(c.rig);
-    });
+    }
     this.customers = [];
+
     this.citySim = new CitySimulation(undefined, {
       onCitizenEnterVendingShop: (citizen) => {
         if (!this.citySim.isBuildingOpen('shop')) {
@@ -1321,11 +1338,11 @@ export class VendingShopScene {
     this.wireHybridCitySync();
     this.wireWorldEditorSync();
     this.storefront.setShopOpenState(this.citySim.isBuildingOpen('shop'));
-    CITY_BUILDINGS.forEach((b) => {
+    for (const b of CITY_BUILDINGS) {
       if (b.id !== 'shop') {
         this.city.setBuildingOpenState(b.id, this.citySim.isBuildingOpen(b.id));
       }
-    });
+    }
     this.citySim.inviteShoppersToVending(2);
     this.rebuildStaticInteractiveRoots();
     this.teleportToPlace('shop');
@@ -1338,21 +1355,12 @@ export class VendingShopScene {
       this.crateGroup,
       ...this.city.doorInteractRoots,
     ];
-    this.scene.traverse((obj) => {
-      const t = obj.userData?.interactive;
-      if (
-        t === 'tipjar' ||
-        t === 'jukebox' ||
-        t === 'door' ||
-        t === 'fountain' ||
-        t === 'market' ||
-        t === 'arcade' ||
-        t === 'cafe' ||
-        t === 'home'
-      ) {
-        this.staticInteractiveRoots.push(obj);
+    for (const child of this.storefront.group?.children ?? []) {
+      const t = child.userData?.interactive;
+      if (t === 'tipjar' || t === 'jukebox' || t === 'door') {
+        this.staticInteractiveRoots.push(child);
       }
-    });
+    }
   }
 
   private wireHybridCitySync(): void {
@@ -1380,8 +1388,8 @@ export class VendingShopScene {
       this.city.removeCustomRoad(id);
       this.emitSnapshot(true);
     };
-    hybrid.customBuildings.forEach((cb) => this.city.syncCustomBuilding(cb));
-    hybrid.customRoads.forEach((cr) => this.city.syncCustomRoad(cr));
+    for (const cb of hybrid.customBuildings) this.city.syncCustomBuilding(cb);
+    for (const cr of hybrid.customRoads) this.city.syncCustomRoad(cr);
     this.rebuildStaticInteractiveRoots();
   }
 
@@ -1437,8 +1445,8 @@ export class VendingShopScene {
     ed.onFullResyncNeeded = () => {
       this.transformControls.detach();
       this.city.clearPlacedObjects();
-      CITY_BUILDINGS.forEach((b) => this.city.restoreBaseBuilding(b));
-      this.citySim.hybrid.customBuildings.forEach((cb) => this.city.syncCustomBuilding(cb));
+      for (const b of CITY_BUILDINGS) this.city.restoreBaseBuilding(b);
+      for (const cb of this.citySim.hybrid.customBuildings) this.city.syncCustomBuilding(cb);
       this.replayWorldEditorState();
       this.rebuildStaticInteractiveRoots();
       this.refreshSelectionVisuals();
@@ -1499,7 +1507,6 @@ export class VendingShopScene {
         this.editorUndoPushedForDrag = true;
       }
 
-      // Lock objects to ground plane Y >= 0 for buildings/vehicles
       if (primary.kind === 'building' || primary.kind === 'vehicle') {
         obj.position.y = 0;
       } else {
@@ -1545,13 +1552,10 @@ export class VendingShopScene {
       }
     } else if (primary.kind === 'building') {
       const b = getBuildingDef(primary.id);
-      const scaleW = Math.max(0.3, obj3d.scale.x);
-      const scaleH = Math.max(0.3, obj3d.scale.y);
-      const scaleD = Math.max(0.3, obj3d.scale.z);
       const newSize: [number, number, number] = [
-        Number((b.size[0] * scaleW).toFixed(2)),
-        Number((b.size[1] * scaleH).toFixed(2)),
-        Number((b.size[2] * scaleD).toFixed(2)),
+        Number((b.size[0] * Math.max(0.3, obj3d.scale.x)).toFixed(2)),
+        Number((b.size[1] * Math.max(0.3, obj3d.scale.y)).toFixed(2)),
+        Number((b.size[2] * Math.max(0.3, obj3d.scale.z)).toFixed(2)),
       ];
       if (finalCommit) {
         ed.updateBuildingConfig(
@@ -1579,16 +1583,14 @@ export class VendingShopScene {
     if (finalCommit) this.emitSnapshot(true);
   }
 
-  private getGroundRayPoint(event: PointerEvent): THREE.Vector3 | null {
+  private getGroundRayPoint(event: PointerEvent, far = 420): THREE.Vector3 | null {
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
     _pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
     _pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
     _raycaster.setFromCamera(_pointer, this.camera);
-    _raycaster.far = 420;
-    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-    const out = new THREE.Vector3();
-    return _raycaster.ray.intersectPlane(plane, out);
+    _raycaster.far = far;
+    return _raycaster.ray.intersectPlane(_groundPlane, _groundHit);
   }
 
   private updateEditorPlacementGhost(event: PointerEvent): void {
@@ -1597,7 +1599,7 @@ export class VendingShopScene {
       this.editorGhostMesh.visible = false;
       return;
     }
-    const hitPt = this.getGroundRayPoint(event);
+    const hitPt = this.getGroundRayPoint(event, 420);
     if (!hitPt) {
       this.editorGhostMesh.visible = false;
       return;
@@ -1607,7 +1609,8 @@ export class VendingShopScene {
     const [w, h, d] = asset.defaultSize;
     this.editorGhostMesh.scale.set(w, Math.max(0.25, h), d);
     this.editorGhostMesh.position.set(sx, Math.max(0.125, h * 0.5), sz);
-    const allowRoad = asset.category === 'infrastructure' || asset.category === 'vehicles' || asset.colliderKind === 'none';
+    const allowRoad =
+      asset.category === 'infrastructure' || asset.category === 'vehicles' || asset.colliderKind === 'none';
     const check = this.citySim.worldEditor.validatePlacement(sx, sz, w, d, 0, undefined, allowRoad);
     (this.editorGhostMesh.material as THREE.MeshBasicMaterial).color.setHex(
       check.valid ? 0x4ade80 : 0xfb7185
@@ -1618,14 +1621,11 @@ export class VendingShopScene {
   private handlePlaceArmedAssetAtPointer(event: PointerEvent): void {
     const assetId = this.armedAssetId;
     if (!assetId) return;
-    const hitPt = this.getGroundRayPoint(event);
+    const hitPt = this.getGroundRayPoint(event, 420);
     if (!hitPt) return;
     const px = THREE.MathUtils.clamp(hitPt.x, -170, 170);
     const pz = THREE.MathUtils.clamp(hitPt.z, 2, 245);
     this.placeAssetAt(assetId, px, pz);
-    if (!event.shiftKey && this.editorTool === 'place') {
-      // Keep armed so user can place multiple in a row easily or switch to Select anytime
-    }
   }
 
   private handleEditorSelectAtPointer(event: PointerEvent): void {
@@ -1661,13 +1661,8 @@ export class VendingShopScene {
       if (picked) break;
     }
 
-    // Also allow clicking the flagship Vending Shop storefront
-    if (!picked) {
-      const shopBox = new THREE.Box3(new THREE.Vector3(-11, 0, -4), new THREE.Vector3(11, 6.8, 8.5));
-      const hitPt = new THREE.Vector3();
-      if (_raycaster.ray.intersectBox(shopBox, hitPt)) {
-        picked = { kind: 'building', id: 'shop' };
-      }
+    if (!picked && _raycaster.ray.intersectBox(_shopBox, _groundHit)) {
+      picked = { kind: 'building', id: 'shop' };
     }
 
     if (!picked) {
@@ -1687,9 +1682,7 @@ export class VendingShopScene {
   }
 
   private getSelectionLabel(item: WorldEditorSelectionItem): string {
-    if (item.kind === 'building') {
-      return getBuildingDef(item.id).name;
-    }
+    if (item.kind === 'building') return getBuildingDef(item.id).name;
     if (item.kind === 'object') {
       return this.citySim.worldEditor.placedObjects.find((o) => o.id === item.id)?.name ?? item.id;
     }
@@ -1799,7 +1792,6 @@ export class VendingShopScene {
 
       if (!locked) {
         let targetObj = this.city.getEditorObject3D(primary.kind, primary.id);
-        // Materialize base instanced building into standalone editable group if needed for 3D gizmo
         if (!targetObj && primary.kind === 'building') {
           const def = getBuildingDef(primary.id);
           targetObj = this.city.syncEditedBuilding(def, this.citySim.worldEditor.buildingOverrides[def.id]);
@@ -1988,7 +1980,10 @@ export class VendingShopScene {
     this.emitSnapshot(true);
   }
 
-  public configureBuildingFromEditor(id: BuildingId, patch: Omit<BuildingOverridePatch, 'id'>): { ok: boolean; message: string } {
+  public configureBuildingFromEditor(
+    id: BuildingId,
+    patch: Omit<BuildingOverridePatch, 'id'>
+  ): { ok: boolean; message: string } {
     const res = this.citySim.worldEditor.updateBuildingConfig(
       id,
       patch,
@@ -2119,7 +2114,7 @@ export class VendingShopScene {
     const nextSel: WorldEditorSelectionItem[] = [];
     if (objIds.length > 0) {
       const copies = ed.duplicateObjects(objIds, this.citySim.day, this.citySim.hybrid);
-      copies.forEach((c) => nextSel.push({ kind: 'object', id: c.id }));
+      for (const c of copies) nextSel.push({ kind: 'object', id: c.id });
     }
     for (const s of this.editorSelection) {
       if (s.kind === 'building') {
@@ -2273,10 +2268,6 @@ export class VendingShopScene {
         day: l.day,
       })),
     };
-  }
-
-  private wireHybridCitySyncLegacyAnchor(): void {
-    // Anchor retained cleanly
   }
 
   private inferDistrictAt(x: number, z: number): DistrictId {
@@ -2624,7 +2615,8 @@ export class VendingShopScene {
     this.playerFloorY = 0;
     const frontSignZ = Math.cos(def.facingYaw) >= 0 ? 1 : -1;
     const standOffsetZ = Math.abs(Math.sin(def.facingYaw)) > 0.7 ? 0 : frontSignZ * 1.4;
-    const standOffsetX = Math.abs(Math.sin(def.facingYaw)) > 0.7 ? (Math.sin(def.facingYaw) > 0 ? 1.4 : -1.4) : 0;
+    const standOffsetX =
+      Math.abs(Math.sin(def.facingYaw)) > 0.7 ? (Math.sin(def.facingYaw) > 0 ? 1.4 : -1.4) : 0;
     this.player.root.position.set(def.doorPos[0] + standOffsetX, 0, def.doorPos[1] + standOffsetZ);
     this.yaw = (def.facingYaw + Math.PI) % (Math.PI * 2);
     this.pitch = -0.03;
@@ -2633,7 +2625,9 @@ export class VendingShopScene {
   }
 
   public runWorldValidation(): WorldValidationReport {
-    return validateCityWorld(CITY_BUILDINGS, CITY_ROAD_RECTS, (id) => this.collision.hasBuildingCollider(id));
+    return validateCityWorld(CITY_BUILDINGS, CITY_ROAD_RECTS, (id) =>
+      this.collision.hasBuildingCollider(id)
+    );
   }
 
   public getPerfMetrics(): WorldPerfMetrics {
@@ -2708,7 +2702,6 @@ export class VendingShopScene {
     this.staffLevels = { ...levels };
     this.staffEnabled = { ...enabled };
 
-    // Sam (Sales Clerk — Cashier chibi!)
     if (levels.clerk > 0 && !this.clerkNpc) {
       this.clerkNpc = buildChibiCharacter('cashier', this.shadowTex, { scale: 1.24 });
       this.clerkNpc.root.position.set(1.6, 0, -1.2);
@@ -2720,7 +2713,6 @@ export class VendingShopScene {
       this.workerStatus.clerk = 'Not hired';
     }
 
-    // Maya (Custodian — Cleaner chibi with mop & blue bucket!)
     if (levels.cleaner > 0 && !this.cleanerNpc) {
       this.cleanerNpc = buildChibiCharacter('cleaner', this.shadowTex, { scale: 1.24 });
       this.cleanerNpc.root.position.set(-0.6, 0, 2.2);
@@ -2732,7 +2724,6 @@ export class VendingShopScene {
       this.workerStatus.cleaner = 'Not hired';
     }
 
-    // Leo (Stock Runner — Delivery Guy chibi with cardboard box!)
     if (levels.runner > 0 && !this.runnerNpc) {
       this.runnerNpc = buildChibiCharacter('delivery', this.shadowTex, { scale: 1.24 });
       if (this.runnerNpc.carryBox) this.runnerNpc.carryBox.visible = false;
@@ -2745,7 +2736,6 @@ export class VendingShopScene {
       this.workerStatus.runner = 'Not hired';
     }
 
-    // Zoe (Street Promoter — Manager chibi with suit, red tie & promo flyers!)
     if (levels.host > 0 && !this.hostNpc) {
       this.hostNpc = buildChibiCharacter('manager', this.shadowTex, { scale: 1.24, showFlyer: true });
       this.hostNpc.root.position.set(0.2, 0, 6.2);
@@ -2787,11 +2777,8 @@ export class VendingShopScene {
     if (p.z > 17.5 && p.z < 28 && p.x < -5.5 && p.x > -22) return 'market';
     if (p.z > 17.5 && p.z < 28 && p.x >= -5.5 && p.x < 7.5) return 'arcade';
     if (p.z > 17.5 && p.z < 28 && p.x >= 7.5 && p.x < 22) return 'cafe';
-    if (p.x > 10.5 && p.z <= 12.5) return 'plaza';
     return 'plaza';
   }
-
-  private nearestDoorBuilding: { id: BuildingId; label: string } | null = null;
 
   public getProximity(): ProximityZone {
     const p = this.player.root.position;
@@ -2819,7 +2806,6 @@ export class VendingShopScene {
     if (p.distanceTo(this.city.cafePos) < 6.5) return 'cafe';
     if (p.distanceTo(this.storefront.doorPos) < 2.8) return 'door';
 
-    // Check closest enterable building doorway across all 275 buildings!
     let bestD = 3.6;
     for (let i = 0; i < CITY_BUILDINGS.length; i++) {
       const b = CITY_BUILDINGS[i];
@@ -3023,8 +3009,7 @@ export class VendingShopScene {
   }
 
   private spawnCustomerFromCitizen(citizen: CitizenRecord): void {
-    const existing = this.customers.find((c) => c.citizenId === citizen.id);
-    if (existing) return;
+    if (this.customers.some((c) => c.citizenId === citizen.id)) return;
     const activeCount = this.customers.filter((c) => c.stage === 'entering' || c.stage === 'queue').length;
     if (activeCount >= 5 && !citizen.isAlien) {
       this.citySim.finishVendingVisit(citizen.id);
@@ -3036,9 +3021,8 @@ export class VendingShopScene {
     const isAlien = citizen.isAlien;
 
     const rig = buildChibiCharacter(citizen.archetype, this.shadowTex, {
-      scale: isAlien ? 1.28 : isVip ? 1.28 : 1.2,
+      scale: isAlien || isVip ? 1.28 : 1.2,
     });
-    // Walk through the open storefront glass doorway!
     rig.root.position.set(0.2 + (Math.random() - 0.5) * 0.6, 0, 8.6);
     rig.root.traverse((child) => {
       child.userData.interactive = 'customer';
@@ -3151,7 +3135,9 @@ export class VendingShopScene {
       aimPlaceId: currentPlace,
       aimHomeId: this.lastAimHomeId,
       aimBuildingId: this.lastAimBuildingId ?? this.nearestDoorBuilding?.id ?? null,
-      aimDoorLabel: this.nearestDoorBuilding?.label ?? (this.activeInterior ? `Exit ${this.activeInterior.building.shortLabel}` : null),
+      aimDoorLabel:
+        this.nearestDoorBuilding?.label ??
+        (this.activeInterior ? `Exit ${this.activeInterior.building.shortLabel}` : null),
       aimCitizenId: this.lastAimCitizenId,
       selectedCitizenId: this.selectedCitizenId,
       followCitizenId: this.followCitizenId,
@@ -3172,6 +3158,17 @@ export class VendingShopScene {
     });
   }
 
+  private clearScheduledTimers(): void {
+    if (this.rafId !== null) {
+      window.cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    if (this.softwareTimerId !== null) {
+      window.clearTimeout(this.softwareTimerId);
+      this.softwareTimerId = null;
+    }
+  }
+
   private afterDraw(cb: () => void): void {
     try {
       const gl = this.renderer.getContext() as WebGL2RenderingContext;
@@ -3184,25 +3181,26 @@ export class VendingShopScene {
             return;
           }
           const state = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
-          if (state === gl.UNSIGNALED) this.frameId = window.setTimeout(poll, 5);
-          else {
+          if (state === gl.UNSIGNALED) {
+            this.softwareTimerId = window.setTimeout(poll, 5);
+          } else {
             if (sync) gl.deleteSync(sync);
-            this.frameId = window.setTimeout(cb, 80);
+            this.softwareTimerId = window.setTimeout(cb, 80);
           }
         };
-        this.frameId = window.setTimeout(poll, 5);
+        this.softwareTimerId = window.setTimeout(poll, 5);
         return;
       }
     } catch {
       // Fallback
     }
-    this.frameId = window.setTimeout(cb, 80);
+    this.softwareTimerId = window.setTimeout(cb, 80);
   }
 
   private scheduleNextFrame(): void {
     if (this.disposed) return;
     if (this.isSoftwareGl) this.afterDraw(this.tick);
-    else this.frameId = window.requestAnimationFrame(this.tick);
+    else this.rafId = window.requestAnimationFrame(this.tick);
   }
 
   private updateBlinkAndBreath(rig: ChibiRig, nowSec: number, _dt: number, baseMood: string): void {
@@ -3217,7 +3215,6 @@ export class VendingShopScene {
   }
 
   private updateWorkers(nowMs: number, nowSec: number, dt: number): void {
-    // 1. SAM (Sales Clerk) — actively walks from counter to machine keypad to serve customers!
     if (this.clerkNpc) {
       const active = this.staffLevels.clerk > 0 && this.staffEnabled.clerk;
       const interval = this.staffLevels.clerk === 1 ? 6.5 : this.staffLevels.clerk === 2 ? 4.4 : 2.8;
@@ -3237,8 +3234,7 @@ export class VendingShopScene {
           moveRigToward(this.clerkNpc, 1.6 + Math.sin(nowSec * 0.7) * 0.5, -1.05, 1.8, dt, nowMs);
         }
       } else if (this.clerkPhase === 'to_machine') {
-        const arrived = moveRigToward(this.clerkNpc, -3.1, -0.35, 3.8, dt, nowMs);
-        if (arrived) {
+        if (moveRigToward(this.clerkNpc, -3.1, -0.35, 3.8, dt, nowMs)) {
           this.clerkPhase = 'operating';
           this.clerkTimer = 0.9;
           this.clerkNpc.root.rotation.y = -Math.PI * 0.8;
@@ -3248,20 +3244,18 @@ export class VendingShopScene {
         this.clerkNpc.armR.rotation.x = -1.6 + Math.sin(nowSec * 14) * 0.25;
         if (this.clerkTimer <= 0) {
           const want = this.getFrontCustomerWant();
-          const served = want ? this.callbacks.onWorkerServe?.(want) ?? false : false;
+          const served = want ? (this.callbacks.onWorkerServe?.(want) ?? false) : false;
           this.workerStatus.clerk = served ? `Served ${want}!` : 'Checking stock';
           this.clerkPhase = 'to_counter';
           this.clerkTimer = interval;
         }
       } else if (this.clerkPhase === 'to_counter') {
-        const arrived = moveRigToward(this.clerkNpc, 1.6, -1.05, 3.6, dt, nowMs);
-        if (arrived) {
+        if (moveRigToward(this.clerkNpc, 1.6, -1.05, 3.6, dt, nowMs)) {
           this.clerkPhase = 'idle';
         }
       }
     }
 
-    // 2. MAYA (Custodian) — patrols floor with broom, sweeps up litter & tosses into bin!
     if (this.cleanerNpc) {
       const active = this.staffLevels.cleaner > 0 && this.staffEnabled.cleaner;
       this.updateBlinkAndBreath(this.cleanerNpc, nowSec, dt, active ? 'happy' : 'neutral');
@@ -3286,14 +3280,15 @@ export class VendingShopScene {
           if (moveRigToward(this.cleanerNpc, wx, wz, 2.4, dt, nowMs)) {
             this.cleanerPatrolIdx += 1;
           }
-          // Gentle sweeping sway while patrolling
           this.cleanerNpc.armR.rotation.x = -0.3 + Math.sin(nowSec * 6) * 0.25;
         }
       } else if (this.cleanerPhase === 'to_litter') {
         const litter = this.litters.find((l) => l.id === this.cleanerTargetId);
         if (!litter) {
           this.cleanerPhase = 'patrol';
-        } else if (moveRigToward(this.cleanerNpc, litter.mesh.position.x, litter.mesh.position.z + 0.4, 3.8, dt, nowMs)) {
+        } else if (
+          moveRigToward(this.cleanerNpc, litter.mesh.position.x, litter.mesh.position.z + 0.4, 3.8, dt, nowMs)
+        ) {
           this.cleanerPhase = 'sweeping';
           this.cleanerTimer = 1.05;
           this.workerStatus.cleaner = 'Sweeping up cup';
@@ -3312,17 +3307,25 @@ export class VendingShopScene {
           this.workerStatus.cleaner = 'Tossing in bin';
         }
       } else if (this.cleanerPhase === 'to_bin') {
-        if (moveRigToward(this.cleanerNpc, this.storefront.binPos.x + 0.45, this.storefront.binPos.z + 0.75, 3.6, dt, nowMs)) {
+        if (
+          moveRigToward(
+            this.cleanerNpc,
+            this.storefront.binPos.x + 0.45,
+            this.storefront.binPos.z + 0.75,
+            3.6,
+            dt,
+            nowMs
+          )
+        ) {
           this.cleanerPhase = 'patrol';
         }
       }
     }
 
-    // 3. LEO (Stock Runner) — picks up wooden box at crate, carries to machine, loads shelves!
     if (this.runnerNpc) {
       const active = this.staffLevels.runner > 0 && this.staffEnabled.runner;
       const interval = this.staffLevels.runner === 1 ? 8.0 : this.staffLevels.runner === 2 ? 5.6 : 3.6;
-      this.updateBlinkAndBreath(this.runnerNpc, nowSec, dt, active ? 'neutral' : 'neutral');
+      this.updateBlinkAndBreath(this.runnerNpc, nowSec, dt, 'neutral');
 
       if (!active) {
         this.workerStatus.runner = 'Paused';
@@ -3364,7 +3367,6 @@ export class VendingShopScene {
       }
     }
 
-    // 4. ZOE (Street Promoter) — walks out glass doorway onto city sidewalk waving flyers & inviting VIPs!
     if (this.hostNpc) {
       const active = this.staffLevels.host > 0 && this.staffEnabled.host;
       const interval = this.staffLevels.host === 1 ? 11.0 : this.staffLevels.host === 2 ? 7.8 : 5.2;
@@ -3410,7 +3412,6 @@ export class VendingShopScene {
     this.lastFrameMs = this.lastFrameMs * 0.88 + realMs * 0.12;
     this.fpsAvg = this.fpsAvg * 0.9 + (1000 / Math.max(1, this.lastFrameMs)) * 0.1;
 
-    // Smooth lighting transitions
     const lcfg = LIGHTING_PRESETS[this.lightingPreset];
     if (this.scene.background instanceof THREE.Color) {
       this.scene.background.lerp(_targetBg, 1 - Math.exp(-4 * dt));
@@ -3432,11 +3433,9 @@ export class VendingShopScene {
     );
     this.warmPool.intensity = THREE.MathUtils.damp(this.warmPool.intensity, lcfg.warmInt, 4, dt);
 
-    // Player movement, universal world collision, flight physics & interior stair elevation
     if (this.input.turnLeft) this.yaw += 1.9 * dt;
     if (this.input.turnRight) this.yaw -= 1.9 * dt;
 
-    // Vertical flight elevation (takeoff lift, ascend/descend, roof landing, ceiling clamp)
     const maxFlyH = this.getMaxFlyHeight();
     const pxNow = this.player.root.position.x;
     const pzNow = this.player.root.position.z;
@@ -3472,8 +3471,11 @@ export class VendingShopScene {
           this.flyTargetLift = 0;
         }
       }
-      // Keep feet above roof surface and head below overhead roof slab when flying over/under roofs
-      const clampedAbs = THREE.MathUtils.clamp(this.playerFloorY + this.flyHeight, outdoorSupportY, effectiveMaxTotalY);
+      const clampedAbs = THREE.MathUtils.clamp(
+        this.playerFloorY + this.flyHeight,
+        outdoorSupportY,
+        effectiveMaxTotalY
+      );
       this.flyHeight = Math.max(0, clampedAbs - this.playerFloorY);
     } else if (this.flyLanding) {
       const landTargetY = isOutdoor ? outdoorSupportY : 0;
@@ -3489,14 +3491,11 @@ export class VendingShopScene {
         this.playerFloorY = Math.min(this.playerFloorY, landTargetY);
         this.flyHeight = Math.max(0, nextAbs - this.playerFloorY);
       }
-    } else if (isOutdoor) {
-      // Standing/walking outdoors: smoothly stay on top of roof surface OR descend when stepping off edge
-      if (Math.abs(this.playerFloorY - outdoorSupportY) > 0.02) {
-        const dropRate = outdoorSupportY < this.playerFloorY ? 7.5 : 18.0;
-        this.playerFloorY = THREE.MathUtils.damp(this.playerFloorY, outdoorSupportY, dropRate, dt);
-        if (Math.abs(this.playerFloorY - outdoorSupportY) < 0.03) {
-          this.playerFloorY = outdoorSupportY;
-        }
+    } else if (isOutdoor && Math.abs(this.playerFloorY - outdoorSupportY) > 0.02) {
+      const dropRate = outdoorSupportY < this.playerFloorY ? 7.5 : 18.0;
+      this.playerFloorY = THREE.MathUtils.damp(this.playerFloorY, outdoorSupportY, dropRate, dt);
+      if (Math.abs(this.playerFloorY - outdoorSupportY) < 0.03) {
+        this.playerFloorY = outdoorSupportY;
       }
     }
 
@@ -3508,7 +3507,6 @@ export class VendingShopScene {
       this.flyRing.scale.set(ringPulse, 1, ringPulse);
     }
 
-    // Analog right-stick look support (gamepad / virtual camera)
     if (Math.abs(this.analogLookX) > 0.001 || Math.abs(this.analogLookY) > 0.001) {
       this.yaw -= this.analogLookX * 2.2 * dt;
       const minPitch = this.flyMode ? -1.25 : -0.52;
@@ -3522,7 +3520,7 @@ export class VendingShopScene {
     let moving = false;
 
     const controlledCit = this.controlledCitizenId
-      ? this.citySim.citizens.find((c) => c.id === this.controlledCitizenId) ?? null
+      ? (this.citySim.citizens.find((c) => c.id === this.controlledCitizenId) ?? null)
       : null;
 
     const pushMag = Math.hypot(this.playerPushVx, this.playerPushVz);
@@ -3532,8 +3530,16 @@ export class VendingShopScene {
       const cosY = Math.cos(this.editorCameraYaw);
       const vx = -sinY * rawF + cosY * rawR;
       const vz = -cosY * rawF - sinY * rawR;
-      this.editorCameraTarget.x = THREE.MathUtils.clamp(this.editorCameraTarget.x + vx * panSpeed * dt, -185, 185);
-      this.editorCameraTarget.z = THREE.MathUtils.clamp(this.editorCameraTarget.z + vz * panSpeed * dt, -10, 260);
+      this.editorCameraTarget.x = THREE.MathUtils.clamp(
+        this.editorCameraTarget.x + vx * panSpeed * dt,
+        -185,
+        185
+      );
+      this.editorCameraTarget.z = THREE.MathUtils.clamp(
+        this.editorCameraTarget.z + vz * panSpeed * dt,
+        -10,
+        260
+      );
     } else if (controlledCit && (rawR !== 0 || rawF !== 0)) {
       moving = Math.hypot(rawR, rawF) > 0.08;
       const len = Math.max(1, Math.hypot(rawR, rawF));
@@ -3556,8 +3562,7 @@ export class VendingShopScene {
       this.citizenVisualPos.set(controlledCit.id, { x: res.x, z: res.z });
     } else if (rawR !== 0 || rawF !== 0 || pushMag > 0.04) {
       moving = Math.hypot(rawR, rawF) > 0.08;
-      const rawMag = Math.hypot(rawR, rawF);
-      const len = Math.max(1, rawMag);
+      const len = Math.max(1, Math.hypot(rawR, rawF));
       const nr = rawR / len;
       const nf = rawF / len;
 
@@ -3572,13 +3577,7 @@ export class VendingShopScene {
 
       const prevX = this.player.root.position.x;
       const prevZ = this.player.root.position.z;
-      const moveSpeed = airborne
-        ? this.input.sprint
-          ? 26.0
-          : 13.5
-        : this.input.sprint
-          ? 11.2
-          : 6.4;
+      const moveSpeed = airborne ? (this.input.sprint ? 26.0 : 13.5) : this.input.sprint ? 11.2 : 6.4;
       const rawNextX = prevX + (vx * moveSpeed + this.playerPushVx) * dt;
       const rawNextZ = prevZ + (vz * moveSpeed + this.playerPushVz) * dt;
       this.playerPushVx = THREE.MathUtils.damp(this.playerPushVx, 0, 9, dt);
@@ -3620,27 +3619,23 @@ export class VendingShopScene {
           rawNextZ,
           0.48,
           false,
-          {
-            xMin: -182,
-            xMax: 182,
-            zMin: -6,
-            zMax: 256,
-          },
+          { xMin: -182, xMax: 182, zMin: -6, zMax: 256 },
           currentTotalY
         );
         nextX = resolved.x;
         nextZ = resolved.z;
         const nextSupport = this.collision.getSupportHeightAt(nextX, nextZ, currentTotalY, 0.34);
         if (this.flyMode || this.flyLanding) {
-          // Keep current totalY continuous when crossing over/off a building roof edge
           const keepTotal = Math.max(nextSupport, currentTotalY);
           this.playerFloorY = nextSupport;
           this.flyHeight = Math.max(0, keepTotal - this.playerFloorY);
         } else {
-          // Walking on top of a roof follows sloped peaks; stepping off edge drops smoothly next frames
-          this.playerFloorY = nextSupport >= this.playerFloorY - 0.05
-            ? THREE.MathUtils.damp(this.playerFloorY, nextSupport, 18, dt)
-            : THREE.MathUtils.damp(this.playerFloorY, nextSupport, 7.5, dt);
+          this.playerFloorY = THREE.MathUtils.damp(
+            this.playerFloorY,
+            nextSupport,
+            nextSupport >= this.playerFloorY - 0.05 ? 18 : 7.5,
+            dt
+          );
         }
       }
 
@@ -3649,7 +3644,6 @@ export class VendingShopScene {
       if (this.camMode !== 'first') this.player.root.rotation.y = Math.atan2(vx, vz);
 
       if (airborne) {
-        // Superhero gliding pose when moving in flight
         this.player.legL.rotation.x = THREE.MathUtils.damp(this.player.legL.rotation.x, 0.42, 8, dt);
         this.player.legR.rotation.x = THREE.MathUtils.damp(this.player.legR.rotation.x, 0.34, 8, dt);
         this.player.armL.rotation.x = THREE.MathUtils.damp(this.player.armL.rotation.x, 0.55, 8, dt);
@@ -3659,15 +3653,15 @@ export class VendingShopScene {
         }
       } else {
         this.player.root.rotation.x = THREE.MathUtils.damp(this.player.root.rotation.x, 0, 10, dt);
-        // Surface footsteps
+        const cat = this.activeInterior?.building.interiorCategory;
         const surface =
-          this.activeInterior && (this.activeInterior.building.interiorCategory === 'vatican_basilica' || this.activeInterior.building.interiorCategory === 'vatican_chapel' || this.activeInterior.building.interiorCategory === 'museum')
+          cat === 'vatican_basilica' || cat === 'vatican_chapel' || cat === 'museum'
             ? 'marble'
             : this.currentHomeId
-            ? 'wood'
-            : Math.abs(nextX) < 82 && nextZ >= 170
-            ? 'marble'
-            : 'stone';
+              ? 'wood'
+              : Math.abs(nextX) < 82 && nextZ >= 170
+                ? 'marble'
+                : 'stone';
         playFootstepSound(this.soundEnabled, surface, this.input.sprint);
 
         const strideFreq = this.input.sprint ? 0.019 : 0.013;
@@ -3678,7 +3672,6 @@ export class VendingShopScene {
         this.player.armR.rotation.x = stride * 0.7;
       }
     } else if (airborne) {
-      // Relaxed hovering pose when stationary in midair
       this.player.root.rotation.x = THREE.MathUtils.damp(this.player.root.rotation.x, 0, 8, dt);
       this.player.legL.rotation.x = THREE.MathUtils.damp(this.player.legL.rotation.x, 0.16, 8, dt);
       this.player.legR.rotation.x = THREE.MathUtils.damp(this.player.legR.rotation.x, -0.08, 8, dt);
@@ -3692,7 +3685,6 @@ export class VendingShopScene {
       this.player.armR.rotation.x = THREE.MathUtils.damp(this.player.armR.rotation.x, 0, 12, dt);
     }
 
-    // Spatial distance ambient chime (Vatican bells / Fountain water / Main avenue)
     if (!this.activeInterior && !this.currentHomeId) {
       const px = this.player.root.position.x;
       const pz = this.player.root.position.z;
@@ -3712,7 +3704,6 @@ export class VendingShopScene {
       updateSpatialAmbience(this.soundEnabled, 'vatican', 0.9);
     }
 
-    // Wave/Dance emote animation + hover bob on player avatar
     const hoverBob = airborne ? Math.sin(nowSec * 3.6) * 0.11 : 0;
     const baseY = this.playerFloorY + this.flyHeight + hoverBob;
     if (this.emoteTimer > 0) {
@@ -3725,12 +3716,9 @@ export class VendingShopScene {
       this.player.root.position.y = baseY;
     }
 
-    // Mystery Crate drop timer & spin glow animation
     if (!this.mysteryCrateActive) {
       this.mysteryCrateTimer -= dt;
-      if (this.mysteryCrateTimer <= 0) {
-        this.spawnMysteryCrate();
-      }
+      if (this.mysteryCrateTimer <= 0) this.spawnMysteryCrate();
     } else {
       this.mysteryCrateBox.rotation.y += 1.45 * dt;
       this.mysteryCrateBox.position.y = Math.sin(nowSec * 3.2) * 0.14;
@@ -3738,7 +3726,6 @@ export class VendingShopScene {
       beamMat.opacity = 0.14 + Math.sin(nowSec * 4.0) * 0.06;
     }
 
-    // Advance interconnected City Simulation (166 citizens, 275 buildings!)
     this.citySim.tick(dt);
     const shopIsOpen = this.citySim.isBuildingOpen('shop');
     this.storefront.setShopOpenState(shopIsOpen);
@@ -3752,13 +3739,13 @@ export class VendingShopScene {
     const alienActive = this.alienPortalTimer > 0 || simSnap.population.aliensActive > 0;
     this.interiorManager.animateActiveInterior(dt);
 
-    // Distance-Culled Proximity Rig Pool with 4-Tier Simulation Detail (<= 56 active rigs)
     const MAX_ACTIVE_RIGS = 56;
     const px = this.player.root.position.x;
     const pz = this.player.root.position.z;
 
     this.currentFrameCount++;
-    const shouldResort = (this.currentFrameCount - this.lastRankedSortFrame) >= 6 || this.cachedActiveSlice.length === 0;
+    const shouldResort =
+      this.currentFrameCount - this.lastRankedSortFrame >= 6 || this.cachedActiveSlice.length === 0;
     if (shouldResort) {
       this.lastRankedSortFrame = this.currentFrameCount;
       this.rankedBuffer.length = 0;
@@ -3789,10 +3776,8 @@ export class VendingShopScene {
     const homeSlotCounters: Record<string, number> = {};
     let builtThisFrame = 0;
 
-    // Unified Collision Physics: build active agent list (NPCs + Grounded Player)
     this.collidablesBuffer.length = 0;
     const collidables = this.collidablesBuffer;
-    const agentCitizenMap = new Map<string, { c: CitizenRecord; inHome: boolean }>();
     const playerGrounded = !this.activeInterior && !this.currentHomeId && this.flyHeight < 1.8;
     const playerAgent: CollidableAgent | null = playerGrounded
       ? {
@@ -3818,7 +3803,6 @@ export class VendingShopScene {
           vis = { x: c.x, z: c.z };
           this.citizenVisualPos.set(c.id, vis);
         } else {
-          // Gently blend simulation coordinate toward physical collision offset
           vis.x = THREE.MathUtils.damp(vis.x, c.x, 7.5, dt);
           vis.z = THREE.MathUtils.damp(vis.z, c.z, 7.5, dt);
         }
@@ -3832,7 +3816,7 @@ export class VendingShopScene {
         push.vx = THREE.MathUtils.damp(push.vx, 0, 8, dt);
         push.vz = THREE.MathUtils.damp(push.vz, 0, 8, dt);
 
-        const ag: CollidableAgent = {
+        collidables.push({
           id: c.id,
           x: vis.x,
           z: vis.z,
@@ -3841,13 +3825,10 @@ export class VendingShopScene {
           vz: 0,
           pushVx: push.vx,
           pushVz: push.vz,
-        };
-        collidables.push(ag);
-        agentCitizenMap.set(c.id, { c, inHome });
+        });
       }
     }
 
-    // Unified fixed-timestep PBD crowd separation, SAT vehicle OBB physics, lane-dodge & CCD
     const ewGreen = Math.floor(nowSec / 12) % 2 === 0;
     const { overrides: vehicleStates, metrics: physMetrics } = stepCityPhysics(
       dt,
@@ -3860,16 +3841,17 @@ export class VendingShopScene {
     this.lastCollisionMetrics = physMetrics;
     this.city.updateCityVisuals(nowSec, dt, alienActive, simSnap.minuteOfDay, vehicleStates);
 
-    // Write back physics-corrected positions & knockback impulses
     for (let i = 0; i < collidables.length; i++) {
       const ag = collidables[i];
       if (ag.isPlayer) {
-        const res = this.collision.resolveCircleMove(ag.x, ag.z, 0.48, false, {
-          xMin: -182,
-          xMax: 182,
-          zMin: -6,
-          zMax: 256,
-        }, this.playerFloorY + this.flyHeight);
+        const res = this.collision.resolveCircleMove(
+          ag.x,
+          ag.z,
+          0.48,
+          false,
+          { xMin: -182, xMax: 182, zMin: -6, zMax: 256 },
+          this.playerFloorY + this.flyHeight
+        );
         this.player.root.position.x = res.x;
         this.player.root.position.z = res.z;
         this.playerPushVx = ag.pushVx ?? 0;
@@ -3891,27 +3873,20 @@ export class VendingShopScene {
       if (!rig) {
         if (builtThisFrame >= 4 && !inHome) continue;
         builtThisFrame += 1;
-        // Rig Pooling: reuse inactive rig if available to avoid constructing new geometry
         if (this.inactiveRigPool.length > 0) {
           rig = this.inactiveRigPool.pop()!;
           rig.root.position.set(c.x, 0, c.z);
           rig.root.visible = true;
-          rig.root.traverse((child) => {
-            child.userData.interactive = 'customer';
-            child.userData.citizenId = c.id;
-          });
-          this.scene.add(rig.root);
-          this.citizenRigs.set(c.id, rig);
         } else {
           rig = buildChibiCharacter(c.archetype, this.shadowTex, { scale: c.isAlien ? 1.24 : 1.18 });
           rig.root.position.set(c.x, 0, c.z);
-          rig.root.traverse((child) => {
-            child.userData.interactive = 'customer';
-            child.userData.citizenId = c.id;
-          });
-          this.scene.add(rig.root);
-          this.citizenRigs.set(c.id, rig);
         }
+        rig.root.traverse((child) => {
+          child.userData.interactive = 'customer';
+          child.userData.citizenId = c.id;
+        });
+        this.scene.add(rig.root);
+        this.citizenRigs.set(c.id, rig);
       }
 
       if (inHome && c.homeId) {
@@ -3950,8 +3925,6 @@ export class VendingShopScene {
         const dist = Math.hypot(targetX - this.camera.position.x, targetZ - this.camera.position.z);
         const isSelected = c.id === this.selectedCitizenId;
 
-        // 4-Tier Simulation Detail (LOD)
-        // Level 4: Off-screen / distant (> 110m)
         if (dist > 110 && !isSelected) {
           rig.root.visible = false;
           continue;
@@ -3965,8 +3938,7 @@ export class VendingShopScene {
 
         if (moved > 0.008) {
           rig.root.rotation.y = Math.atan2(dx, dz);
-          // Level 1 & 2: Dynamic stride; Level 3: Low-rate stride
-          if (dist < 48 || (this.currentFrameCount % 3 === 0)) {
+          if (dist < 48 || this.currentFrameCount % 3 === 0) {
             const stride = Math.sin(now * 0.012 + rig.bobPhase) * 0.5;
             rig.legL.rotation.x = stride;
             rig.legR.rotation.x = -stride;
@@ -3981,44 +3953,39 @@ export class VendingShopScene {
           }
         }
 
-        // Level 1 (< 18m) only: Full micro-breathing, head bobbing, and mood updates
         if (dist < 18 || isSelected) {
           this.updateBlinkAndBreath(rig, nowSec, dt, c.isAlien ? 'vip' : 'neutral');
         }
 
-        // Project floating personal balance label above visible nearby citizens (Level 1 & 2)
-        if (this.showBalanceLabels && this.balanceLabelsCb) {
-          if (dist < 40 || isSelected) {
-            this.tmpProjVec.set(targetX, 2.52, targetZ).project(this.camera);
-            if (this.tmpProjVec.z >= -1 && this.tmpProjVec.z <= 1) {
-              const sx = (this.tmpProjVec.x * 0.5 + 0.5) * viewW;
-              const sy = (-this.tmpProjVec.y * 0.5 + 0.5) * viewH;
-              if (sx > 24 && sx < viewW - 24 && sy > 32 && sy < viewH - 20) {
-                const alpha = isSelected ? 1 : dist < 22 ? 0.94 : Math.max(0.18, 1 - (dist - 22) / 18);
-                const prof = this.citySim.social.getProfile(c.id);
-                projectedLabels.push({
-                  id: c.id,
-                  name: c.name,
-                  balanceText: c.isAlien ? '∞ Cosmic' : formatWholeDollars(c.balanceCents ?? 0),
-                  roleShort: c.isAlien ? 'Alien' : CITY_OCCUPATIONS[c.occupation].shortTitle,
-                  x: sx,
-                  y: sy,
-                  alpha,
-                  selected: isSelected,
-                  isLow: !c.isAlien && (c.balanceCents ?? 0) < MIN_SPEND_BALANCE_CENTS,
-                  isAlien: c.isAlien,
-                  emoteIcon: prof?.activeEmote?.icon,
-                  emoteLabel: prof?.activeEmote?.label,
-                  emotion: prof?.emotion,
-                });
-              }
+        if (this.showBalanceLabels && this.balanceLabelsCb && (dist < 40 || isSelected)) {
+          this.tmpProjVec.set(targetX, 2.52, targetZ).project(this.camera);
+          if (this.tmpProjVec.z >= -1 && this.tmpProjVec.z <= 1) {
+            const sx = (this.tmpProjVec.x * 0.5 + 0.5) * viewW;
+            const sy = (-this.tmpProjVec.y * 0.5 + 0.5) * viewH;
+            if (sx > 24 && sx < viewW - 24 && sy > 32 && sy < viewH - 20) {
+              const alpha = isSelected ? 1 : dist < 22 ? 0.94 : Math.max(0.18, 1 - (dist - 22) / 18);
+              const prof = this.citySim.social.getProfile(c.id);
+              projectedLabels.push({
+                id: c.id,
+                name: c.name,
+                balanceText: c.isAlien ? '∞ Cosmic' : formatWholeDollars(c.balanceCents ?? 0),
+                roleShort: c.isAlien ? 'Alien' : CITY_OCCUPATIONS[c.occupation].shortTitle,
+                x: sx,
+                y: sy,
+                alpha,
+                selected: isSelected,
+                isLow: !c.isAlien && (c.balanceCents ?? 0) < MIN_SPEND_BALANCE_CENTS,
+                isAlien: c.isAlien,
+                emoteIcon: prof?.activeEmote?.icon,
+                emoteLabel: prof?.activeEmote?.label,
+                emotion: prof?.emotion,
+              });
             }
           }
         }
       }
     }
 
-    // Simple vertical overlap avoidance on floating balance labels using reusable buffers
     if (this.showBalanceLabels && this.balanceLabelsCb) {
       projectedLabels.sort((a, b) => (a.selected === b.selected ? b.alpha - a.alpha : a.selected ? -1 : 1));
       this.placedLabelCoords.length = 0;
@@ -4042,7 +4009,6 @@ export class VendingShopScene {
       this.balanceLabelsCb(this.filteredLabelsBuffer);
     }
 
-    // Rig Pooling: Move culled rigs to inactive pool rather than destroying GPU geometry
     for (const [id, rig] of this.citizenRigs.entries()) {
       if (!seenIds.has(id)) {
         this.scene.remove(rig.root);
@@ -4058,7 +4024,6 @@ export class VendingShopScene {
       }
     }
 
-    // REAL WORKING CREW AI (pause service gracefully when CoinDrop Vending Shop is CLOSED!)
     if (shopIsOpen) {
       this.updateWorkers(now, nowSec, dt);
     } else {
@@ -4079,16 +4044,14 @@ export class VendingShopScene {
         this.workerStatus.host = 'Shift ended (Closed)';
         moveRigToward(this.hostNpc, 0.2, 6.2, 2.2, dt, now);
       }
-      // Customers still inside finish up and exit through doorway when closed
-      this.customers.forEach((c) => {
+      for (const c of this.customers) {
         if (c.stage === 'entering' || c.stage === 'queue') {
           c.stage = 'leaving_to_door';
           c.rig.currentMood = 'neutral';
         }
-      });
+      }
     }
 
-    // Litter spawner (only during open shop hours!)
     if (shopIsOpen) {
       this.litterTimer -= dt;
       if (this.litterTimer <= 0) {
@@ -4106,8 +4069,7 @@ export class VendingShopScene {
       const c = this.customers[i];
 
       if (c.stage === 'entering') {
-        const throughDoor = moveRigToward(c.rig, 0.2, 5.2, 3.1, dt, now);
-        if (throughDoor) c.stage = 'queue';
+        if (moveRigToward(c.rig, 0.2, 5.2, 3.1, dt, now)) c.stage = 'queue';
         this.updateBlinkAndBreath(c.rig, nowSec, dt, c.isVip ? 'vip' : 'neutral');
         continue;
       }
@@ -4126,9 +4088,7 @@ export class VendingShopScene {
       }
 
       if (c.stage === 'leaving_to_door') {
-        if (moveRigToward(c.rig, 0.2, 8.2, 3.2, dt, now)) {
-          c.stage = 'leaving_street';
-        }
+        if (moveRigToward(c.rig, 0.2, 8.2, 3.2, dt, now)) c.stage = 'leaving_street';
         this.updateBlinkAndBreath(c.rig, nowSec, dt, c.happy ? 'happy' : 'angry');
         continue;
       }
@@ -4139,7 +4099,6 @@ export class VendingShopScene {
         continue;
       }
 
-      // Queue stage (lined up inside storefront facing player/machine!)
       const targetX = -1.2 + queueIdx * 1.9;
       const targetZ = 0.35;
       queueIdx += 1;
@@ -4196,7 +4155,6 @@ export class VendingShopScene {
       }
     }
 
-    // Hand customers who walk out the doorway back to their persistent CitySimulation entity!
     for (let i = this.customers.length - 1; i >= 0; i--) {
       const c = this.customers[i];
       if (c.stage === 'leaving_street' && c.rig.root.position.x < -1.0) {
@@ -4209,16 +4167,14 @@ export class VendingShopScene {
       }
     }
 
-    // Coil spin
     if (this.spinningCoilCode && this.coilSpinTimer > 0) {
       this.coilSpinTimer -= dt;
-      this.machine.coilMeshes[this.spinningCoilCode].forEach((coil) => {
+      for (const coil of this.machine.coilMeshes[this.spinningCoilCode]) {
         coil.rotation.z += 12 * dt;
-      });
+      }
       if (this.coilSpinTimer <= 0) this.spinningCoilCode = null;
     }
 
-    // Floating popups
     for (let i = this.popups.length - 1; i >= 0; i--) {
       const p = this.popups[i];
       p.life += dt;
@@ -4233,7 +4189,6 @@ export class VendingShopScene {
       }
     }
 
-    // Physics drop & chute flap
     if (this.flapAngle > 0.005) {
       this.flapAngle = THREE.MathUtils.damp(this.flapAngle, 0, 8, dt);
       this.machine.chuteDoor.rotation.x = -this.flapAngle;
@@ -4253,7 +4208,6 @@ export class VendingShopScene {
       }
     }
 
-    // Camera modes
     if (this.camMode === 'editor') {
       if (this.lastAimTarget !== null) this.lastAimTarget = null;
       const cosP = Math.cos(this.editorCameraPitch);
@@ -4273,11 +4227,12 @@ export class VendingShopScene {
       _currentLookAt.z = THREE.MathUtils.damp(_currentLookAt.z, _targetLookAt.z, 9, dt);
       this.camera.lookAt(_currentLookAt);
     } else if (this.camMode === 'first') {
-      const bobY = this.flyMode || this.flyHeight > 0.12
-        ? Math.sin(nowSec * 3.6) * 0.08
-        : moving
-          ? Math.sin(nowSec * 11) * 0.065
-          : Math.sin(nowSec * 1.8) * 0.012;
+      const bobY =
+        this.flyMode || this.flyHeight > 0.12
+          ? Math.sin(nowSec * 3.6) * 0.08
+          : moving
+            ? Math.sin(nowSec * 11) * 0.065
+            : Math.sin(nowSec * 1.8) * 0.012;
       this.camera.position.set(
         this.player.root.position.x,
         2.08 + this.playerFloorY + this.flyHeight + bobY,
@@ -4326,7 +4281,11 @@ export class VendingShopScene {
               3.2 + this.flyHeight * 0.45,
               THREE.MathUtils.clamp(this.player.root.position.z + 4.4, oz - 3.6, oz + 4.8)
             );
-            _targetLookAt.set(this.player.root.position.x, 1.35 + this.flyHeight, this.player.root.position.z - 1.6);
+            _targetLookAt.set(
+              this.player.root.position.x,
+              1.35 + this.flyHeight,
+              this.player.root.position.z - 1.6
+            );
           } else {
             _targetCamPos.set(ox, 4.3, oz + 4.9);
             _targetLookAt.set(ox, 1.2, oz - 0.8);
@@ -4377,9 +4336,9 @@ export class VendingShopScene {
   public dispose(): void {
     this.disposed = true;
     delete (window as unknown as Record<string, unknown>).__VENDING_QA__;
-    window.cancelAnimationFrame(this.frameId);
-    window.clearTimeout(this.frameId);
+    this.clearScheduledTimers();
     this.resizeObserver.disconnect();
+
     const dom = this.renderer.domElement;
     dom.removeEventListener('webglcontextlost', this.handleContextLost);
     dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
@@ -4390,13 +4349,17 @@ export class VendingShopScene {
     dom.removeEventListener('wheel', this.handleWheel);
 
     this.transformControls.dispose();
-    this.editorSelectionBoxes.forEach((h) => h.dispose());
+    for (const h of this.editorSelectionBoxes) h.dispose();
     this.editorGridHelper.geometry.dispose();
     (this.editorGridHelper.material as THREE.Material).dispose();
     this.editorGhostMesh.geometry.dispose();
     (this.editorGhostMesh.material as THREE.Material).dispose();
+
+    const homeHandle = this.homeInteriors as HomeInteriorsHandle & { dispose?: () => void };
+    homeHandle.dispose?.();
     this.interiorManager.dispose();
     this.city.dispose();
+
     this.scene.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
@@ -4405,24 +4368,29 @@ export class VendingShopScene {
         else mesh.material?.dispose();
       }
     });
-    this.customers.forEach((c) => {
+
+    for (const c of this.customers) {
       c.bubbleTex.dispose();
       (c.bubbleSprite.material as THREE.Material).dispose();
       disposeChibiRig(c.rig);
-    });
+    }
     this.citizenRigs.forEach((rig) => disposeChibiRig(rig));
     this.citizenRigs.clear();
-    this.inactiveRigPool.forEach((rig) => disposeChibiRig(rig));
+    this.citizenVisualPos.clear();
+    this.citizenPushVel.clear();
+    for (const rig of this.inactiveRigPool) disposeChibiRig(rig);
     this.inactiveRigPool = [];
+
     if (this.clerkNpc) disposeChibiRig(this.clerkNpc);
     if (this.cleanerNpc) disposeChibiRig(this.cleanerNpc);
     if (this.runnerNpc) disposeChibiRig(this.runnerNpc);
     if (this.hostNpc) disposeChibiRig(this.hostNpc);
     disposeChibiRig(this.player);
-    this.popups.forEach((p) => {
+
+    for (const p of this.popups) {
       p.tex.dispose();
       (p.sprite.material as THREE.Material).dispose();
-    });
+    }
     this.shadowTex.dispose();
     this.envTex.dispose();
     this.pmremGenerator.dispose();

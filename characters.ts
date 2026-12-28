@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { CharacterArchetype, PlayerAvatarConfig } from '../types/vending';
 import { buildCustomAvatarRig, DEFAULT_MY_CHARACTER } from './customAvatar';
 import { FaceMood } from './textures';
+import { buildSmoothCharacterRig, isSmoothArchetype } from './smoothCharacters';
 import { buildVoxelCharacterRig, isVoxelArchetype, VoxelArchetype } from './voxelCharacters';
+import type { SmoothArchetype } from '../types/vending';
 
 export interface ChibiRig {
   root: THREE.Group;
@@ -146,7 +148,7 @@ interface BaseStyle {
   noHead?: boolean;
 }
 
-const ARCHETYPE_STYLES: Record<Exclude<CharacterArchetype, VoxelArchetype | 'my_character'>, BaseStyle> = {
+const ARCHETYPE_STYLES: Record<Exclude<CharacterArchetype, VoxelArchetype | SmoothArchetype | 'my_character'>, BaseStyle> = {
   shopkeeper: { hair: 0x161616, top: 0x161616, pants: 0x161616, shoes: 0xf5c400 },
   cashier: { hair: 0x161616, bun: true, top: 0xffffff, pants: 0x161616, shoes: 0xffffff },
   security: { hair: 0x161616, top: 0x1f3262, pants: 0x1f3262, shoes: 0x111111 },
@@ -173,6 +175,9 @@ export function buildChibiCharacter(
   }
   if (isVoxelArchetype(archetype)) {
     return buildVoxelCharacterRig(archetype, shadowTex, options);
+  }
+  if (isSmoothArchetype(archetype)) {
+    return buildSmoothCharacterRig(archetype, shadowTex, options);
   }
   const style = ARCHETYPE_STYLES[archetype];
   const skin = style.skin ?? SKIN_DEFAULT;
@@ -372,12 +377,22 @@ export function disposeChibiRig(rig: ChibiRig): void {
   rig.root.traverse((obj) => {
     if ((obj as THREE.Mesh).isMesh) {
       const m = obj as THREE.Mesh;
-      if (!m.userData.sharedVoxelGeo && !m.geometry?.userData?.sharedVoxelGeo) {
+      if (
+        !m.userData.sharedVoxelGeo &&
+        !m.geometry?.userData?.sharedVoxelGeo &&
+        !m.userData.sharedSmoothGeo &&
+        !m.geometry?.userData?.sharedSmoothGeo
+      ) {
         m.geometry?.dispose();
       }
-      if (!m.userData.sharedVoxelMat) {
-        if (Array.isArray(m.material)) m.material.forEach((mat) => mat.dispose());
-        else m.material?.dispose();
+      if (!m.userData.sharedVoxelMat && !m.userData.sharedSmoothMat) {
+        if (Array.isArray(m.material)) {
+          m.material.forEach((mat) => {
+            if (!mat.userData?.sharedSmoothMat && !mat.userData?.sharedVoxelMat) mat.dispose();
+          });
+        } else if (!m.material?.userData?.sharedSmoothMat && !m.material?.userData?.sharedVoxelMat) {
+          m.material?.dispose();
+        }
       }
     }
   });

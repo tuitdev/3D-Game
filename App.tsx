@@ -1,16 +1,37 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  Boxes,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Clipboard,
+  Copy,
   Crosshair,
+  Feather,
   Gem,
+  Grid,
+  Lock,
+  Magnet,
+  Maximize2,
+  MousePointer,
+  Move,
   Music,
+  Redo2,
   RotateCcw,
+  RotateCw,
   Save,
+  ShieldCheck,
+  Sliders,
+  Trash2,
+  Undo2,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import {
   ALIEN_SUMMON_GEM_COST,
@@ -19,6 +40,7 @@ import {
   CAPSULE_CASH_COST_CENTS,
   CAPSULE_COOLDOWN_SEC,
   CAPSULE_GEM_COST,
+  CHARACTER_ROSTER,
   CITY_PLACES,
   COIN_DENOMINATIONS_CENTS,
   FOUNTAIN_COOLDOWN_SEC,
@@ -53,19 +75,32 @@ import {
   getStaffUpgradeCost,
   getTodayDateKey,
   rollArcadeCapsule,
-} from './inventory';
-import { DEFAULT_PLAYER_SHOP_SETTINGS, getHomeInterior } from './homeInteriors';
-import { DockCharacters } from './DockCharacters';
-import { DockCity } from './DockCity';
-import { DockCrew } from './DockCrew';
-import { DockHistory } from './DockHistory';
-import { DockMyShop } from './DockMyShop';
-import { DockQuests } from './DockQuests';
-import { DockStock } from './DockStock';
-import { DockUpgrades } from './DockUpgrades';
-import { DEFAULT_MY_CHARACTER } from './customAvatar';
-import { InteractMeta, VendingShopScene } from './VendingShopScene';
-import { VoxelArchetype } from './voxelCharacters';
+} from './data/inventory';
+import { DEFAULT_PLAYER_SHOP_SETTINGS, getHomeInterior } from './data/homeInteriors';
+import { DISTRICT_MAP, getBuildingDef, getMasterBuildingDef } from './data/citySimulation';
+import { worldAssetRegistry } from './data/worldAssetLibrary';
+import { AdminAssetLibrary } from './components/AdminAssetLibrary';
+import { AdminBuildingInspector } from './components/AdminBuildingInspector';
+import { AdminPanel } from './components/AdminPanel';
+import { CitizenBalanceOverlay, CitizenBalanceOverlayHandle } from './components/CitizenBalanceOverlay';
+import { CitizenInfoCard } from './components/CitizenInfoCard';
+import { ControlSettingsModal } from './components/ControlSettingsModal';
+import { DockCharacters } from './components/DockCharacters';
+import { DockCity } from './components/DockCity';
+import { DockCrew } from './components/DockCrew';
+import { DockHistory } from './components/DockHistory';
+import { DockMyShop } from './components/DockMyShop';
+import { DockQuests } from './components/DockQuests';
+import { DockStock } from './components/DockStock';
+import { DockUpgrades } from './components/DockUpgrades';
+import { HybridHub } from './components/HybridHub';
+import { VirtualControls } from './components/VirtualControls';
+import { useInputController } from './hooks/useInputController';
+import { DEFAULT_MY_CHARACTER } from './three/customAvatar';
+import { isSmoothArchetype } from './three/smoothCharacters';
+import { InteractMeta, VendingShopScene } from './three/VendingShopScene';
+import { VoxelArchetype } from './three/voxelCharacters';
+import { ControlSettings, loadControlSettings, saveControlSettings } from './types/controls';
 import {
   BuildingId,
   CabinetFinishConfig,
@@ -74,6 +109,7 @@ import {
   CityPlaceId,
   DailyQuestItem,
   DailyQuestMetric,
+  DistrictId,
   DockTab,
   GoalConfig,
   HistoryEntry,
@@ -90,7 +126,8 @@ import {
   StaffConfig,
   StaffId,
   UpgradeConfig,
-} from './vending';
+  WorldValidationReport,
+} from './types/vending';
 import {
   playCleanSound,
   playCoinSound,
@@ -102,13 +139,13 @@ import {
   playSelectSound,
   playTipCollectSound,
   setShopMusicPlaying,
-} from './audio';
+} from './utils/audio';
 import {
   initTelegramWebApp,
   syncCloudSave,
   triggerHaptic,
   triggerHapticNotification,
-} from './telegram';
+} from './utils/telegram';
 
 const STORAGE_KEY = 'vending_shop_3d_save_v5';
 const FALLBACK_KEYS = ['vending_shop_3d_save_v4', 'vending_shop_3d_save_v3', 'vending_shop_3d_save_v2'];
@@ -404,8 +441,13 @@ export default function App() {
   const [playerName, setPlayerName] = useState('Guest');
   const [contextLost, setContextLost] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [controlSettings, setControlSettings] = useState<ControlSettings>(() => loadControlSettings());
+  const [selectedCitizenId, setSelectedCitizenId] = useState<string | null>(null);
+  const [citizenFeedback, setCitizenFeedback] = useState<string | null>(null);
+  const [editorDockMode, setEditorDockMode] = useState<'none' | 'assets' | 'inspector'>('none');
   const [status, setStatus] = useState(
-    'Walk out the glass doorway into the city, serve shoppers & complete Daily Quests!'
+    'Walk out the glass doorway into the metropolis, explore 10 districts & 275 buildings!'
   );
   const [snapshot, setSnapshot] = useState<ShopSnapshot>({
     queueCount: 2,
@@ -419,11 +461,15 @@ export default function App() {
     aimPlaceId: 'shop',
     litterCount: 0,
     currentPlace: 'shop',
+    currentDistrictId: 'commercial',
+    flyMode: false,
+    flyAltitude: 0,
     workerStatus: { clerk: 'Idle', cleaner: 'Idle', runner: 'Idle', host: 'Idle' },
   });
 
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<VendingShopScene | null>(null);
+  const balanceOverlayRef = useRef<CitizenBalanceOverlayHandle | null>(null);
   const stateRef = useRef(state);
   const paidRef = useRef(paidCents);
   const selectedRef = useRef(selectedCode);
@@ -577,13 +623,24 @@ export default function App() {
         onWorkerRestock: () => workerRestockRef.current(),
         onWorkerPromo: () => workerPromoRef.current(),
         onContextLost: (lost) => setContextLost(lost),
+        onSelectCitizen: (id) => {
+          setSelectedCitizenId(id);
+          setCitizenFeedback(null);
+        },
+        onPlacementComplete: (res) => {
+          setStatus(res.message);
+          persistState(stateRef.current, false, true);
+          playSelectSound(stateRef.current.soundEnabled);
+        },
       },
       stateRef.current.stockByCode,
       stateRef.current.citySim
     );
+    shopScene.setBalanceLabelsCallback((labels) => balanceOverlayRef.current?.updateLabels(labels));
     sceneRef.current = shopScene;
 
     return () => {
+      shopScene.setBalanceLabelsCallback(null);
       shopScene.dispose();
       sceneRef.current = null;
     };
@@ -645,6 +702,21 @@ export default function App() {
   useEffect(() => {
     sceneRef.current?.setStaffState(state.staffLevels, state.staffEnabled);
   }, [state.staffLevels, state.staffEnabled]);
+
+  useEffect(() => {
+    sceneRef.current?.setSoundEnabled(state.soundEnabled);
+  }, [state.soundEnabled]);
+
+  useEffect(() => {
+    saveControlSettings(controlSettings);
+    sceneRef.current?.setControlPreferences({
+      mouseSensitivity: controlSettings.mouseSensitivity,
+      touchSensitivity: controlSettings.touchSensitivity,
+      invertY: controlSettings.invertY,
+      showBalanceLabels: controlSettings.showBalanceLabels,
+    });
+  }, [controlSettings]);
+
 
   useEffect(() => {
     if (snapshot.litterCount === 0) return;
@@ -1565,8 +1637,43 @@ export default function App() {
     playRestockSound(stateRef.current.soundEnabled);
   }, [persistState]);
 
-  // Unified 3D Click Handler (interior + city + accessible homes!)
+  // Unified 3D Click Handler (interior + city + 275 buildings + accessible homes!)
   interact3DRef.current = (target: InteractiveTarget, meta?: InteractMeta) => {
+    if (target === 'interior_door') {
+      const doorId = meta?.doorId;
+      if (doorId === 'exit') {
+        sceneRef.current?.exitBuilding();
+        setStatus('Stepped back outside onto the street.');
+        playSelectSound(stateRef.current.soundEnabled);
+        return;
+      }
+      if (doorId) {
+        const opened = sceneRef.current?.toggleInteriorDoor(doorId);
+        setStatus(opened ? 'Opened interior room door.' : 'Closed interior room door.');
+        return;
+      }
+    }
+    if (target === 'building_door') {
+      if (snapshot.currentBuildingId && (!meta?.buildingId || meta.buildingId === snapshot.currentBuildingId)) {
+        sceneRef.current?.exitBuilding();
+        setStatus('Stepped back outside onto the street.');
+        playSelectSound(stateRef.current.soundEnabled);
+        return;
+      }
+      const bId = meta?.buildingId ?? snapshot.aimBuildingId;
+      if (bId) {
+        const res = sceneRef.current?.enterBuilding(bId);
+        const def = getBuildingDef(bId);
+        if (res?.entered) {
+          setStatus(`Entered ${def.name} (${def.interiorCategory}).`);
+          playSelectSound(stateRef.current.soundEnabled);
+        } else {
+          setStatus(res?.reason ?? `${def.name} cannot be entered right now.`);
+          playErrorSound(stateRef.current.soundEnabled);
+        }
+        return;
+      }
+    }
     if (target === 'home') {
       if (meta?.homeExitId) {
         sceneRef.current?.exitHome();
@@ -1924,9 +2031,23 @@ export default function App() {
     const shopScene = sceneRef.current;
     if (!shopScene) return;
     const aim = shopScene.getAimTarget();
-    if (aim) return interact3DRef.current(aim);
+    if (aim) {
+      return interact3DRef.current(
+        aim,
+        aim === 'building_door' && snapshot.aimBuildingId ? { buildingId: snapshot.aimBuildingId } : undefined
+      );
+    }
 
     const zone = shopScene.getProximity();
+    if (zone === 'interior_exit') {
+      shopScene.exitBuilding();
+      setStatus('Stepped back outside onto the street.');
+      playSelectSound(stateRef.current.soundEnabled);
+      return;
+    }
+    if (zone === 'building_door' && snapshot.aimBuildingId) {
+      return interact3DRef.current('building_door', { buildingId: snapshot.aimBuildingId });
+    }
     if (zone === 'mystery_crate') return interact3DRef.current('mystery_crate');
     if (zone === 'crate') return restockShelves(false);
     if (zone === 'tipjar') return collectTipJar();
@@ -1957,7 +2078,7 @@ export default function App() {
       serveCustomer(wantCode);
       return;
     }
-    setStatus('Aim at the machine, crate, doorway, fountain, or city buildings and press E.');
+    setStatus('Aim at the machine, crate, doorway, fountain, or any building door and press E.');
     playErrorSound(stateRef.current.soundEnabled);
   }, [
     collectTipJar,
@@ -1967,6 +2088,7 @@ export default function App() {
     handleVisitPlace,
     restockShelves,
     serveCustomer,
+    snapshot.aimBuildingId,
     snapshot.currentPlace,
     toggleMusic,
   ]);
@@ -2038,10 +2160,47 @@ export default function App() {
     playSelectSound(stateRef.current.soundEnabled);
   }, []);
 
-  const handleInviteVoxel = useCallback((archetype: VoxelArchetype) => {
+  const handleTeleportDistrict = useCallback((districtId: DistrictId) => {
+    sceneRef.current?.teleportToDistrict(districtId);
+    setCamMode('first');
+    const dist = DISTRICT_MAP[districtId];
+    setStatus(`Visited ${dist.name}! Explore buildings or press E at doorways to enter.`);
+    playSelectSound(stateRef.current.soundEnabled);
+  }, []);
+
+  const handleTeleportBuilding = useCallback((buildingId: BuildingId) => {
+    sceneRef.current?.teleportToBuilding(buildingId);
+    setCamMode('first');
+    const def = getBuildingDef(buildingId);
+    setStatus(`Teleported to ${def.name} in ${DISTRICT_MAP[def.districtId].shortName}.`);
+    playSelectSound(stateRef.current.soundEnabled);
+  }, []);
+
+  const handleEnterBuilding = useCallback((buildingId: BuildingId) => {
+    const res = sceneRef.current?.enterBuilding(buildingId);
+    const def = getBuildingDef(buildingId);
+    if (res?.entered) {
+      setCamMode('first');
+      setStatus(`Entered ${def.name}.`);
+      playSelectSound(stateRef.current.soundEnabled);
+    } else {
+      setStatus(res?.reason ?? `${def.name} is unavailable.`);
+      playErrorSound(stateRef.current.soundEnabled);
+    }
+  }, []);
+
+  const handleExitBuilding = useCallback(() => {
+    sceneRef.current?.exitBuilding();
+    setStatus('Stepped back outside onto the street.');
+    playSelectSound(stateRef.current.soundEnabled);
+  }, []);
+
+
+  const handleInviteVoxel = useCallback((archetype: VoxelArchetype | CharacterArchetype) => {
     sceneRef.current?.inviteVoxelCharacter(archetype);
     const meta = getCharacterMeta(archetype);
-    setStatus(`${meta.name} (HD Voxel) arrived at the Transit Hub and is heading into town!`);
+    const label = isSmoothArchetype(archetype) ? 'Smooth 3D' : 'HD Voxel';
+    setStatus(`${meta.name} (${label}) arrived at the Transit Hub and is heading into town!`);
     playSelectSound(stateRef.current.soundEnabled);
   }, []);
 
@@ -2094,41 +2253,190 @@ export default function App() {
     });
   }, [persistState]);
 
+  const handleToggleFly = useCallback(() => {
+    const enabled = sceneRef.current?.toggleFlyMode() ?? false;
+    setStatus(
+      enabled
+        ? 'Fly Mode ON! Space to rise · C to descend · Shift boost · G to land.'
+        : 'Landing back on the ground...'
+    );
+    playSelectSound(stateRef.current.soundEnabled);
+  }, []);
+
+  const handleCycleCamera = useCallback(() => {
+    if (snapshot.worldEditor?.editorActive) {
+      sceneRef.current?.setWorldEditorActive(false);
+    }
+    setCamMode((m) => (m === 'first' ? 'shop' : m === 'shop' ? 'follow' : 'first'));
+  }, [snapshot.worldEditor?.editorActive]);
+
+  const handleToggleWorldEditor = useCallback(
+    (force?: boolean) => {
+      const currentlyActive = Boolean(snapshot.worldEditor?.editorActive);
+      const nextActive = typeof force === 'boolean' ? force : !currentlyActive;
+      sceneRef.current?.setWorldEditorActive(nextActive);
+      if (nextActive) {
+        setCamMode('editor');
+        setStatus(
+          '3D World Editor ON — Click objects to select · Drag ground/sky to orbit · Right-drag pan · Q/G/R/S tools.'
+        );
+      } else {
+        setEditorDockMode('none');
+        setCamMode((prev) => (prev === 'editor' ? 'first' : prev));
+        setStatus('Exited 3D World Editor.');
+        persistState(stateRef.current, false, true);
+      }
+      playSelectSound(stateRef.current.soundEnabled);
+    },
+    [snapshot.worldEditor?.editorActive, persistState]
+  );
+
+  const inputActions = useMemo(
+    () => ({
+      onAnalogMove: (x: number, y: number) => sceneRef.current?.setAnalogMove(x, y),
+      onAnalogLook: (x: number, y: number) => sceneRef.current?.setAnalogLook(x, y),
+      onSprint: (active: boolean) => sceneRef.current?.setInput('sprint', active),
+      onFlyUp: (active: boolean) => {
+        if (active && !sceneRef.current?.isFlyMode()) {
+          interact();
+          return;
+        }
+        sceneRef.current?.setInput('flyUp', active);
+      },
+      onFlyDown: (active: boolean) => sceneRef.current?.setInput('flyDown', active),
+      onKeyMove: (
+        dir: 'left' | 'right' | 'up' | 'down' | 'turnLeft' | 'turnRight',
+        active: boolean
+      ) => sceneRef.current?.setInput(dir, active),
+      onInteract: interact,
+      onFlyToggle: handleToggleFly,
+      onCameraCycle: handleCycleCamera,
+      onEmote: handleEmote,
+      onClearAll: () => {
+        sceneRef.current?.setAnalogMove(0, 0);
+        sceneRef.current?.setAnalogLook(0, 0);
+        sceneRef.current?.setInput('left', false);
+        sceneRef.current?.setInput('right', false);
+        sceneRef.current?.setInput('up', false);
+        sceneRef.current?.setInput('down', false);
+        sceneRef.current?.setInput('turnLeft', false);
+        sceneRef.current?.setInput('turnRight', false);
+        sceneRef.current?.setInput('sprint', false);
+        sceneRef.current?.setInput('flyUp', false);
+        sceneRef.current?.setInput('flyDown', false);
+      },
+    }),
+    [interact, handleToggleFly, handleCycleCamera, handleEmote]
+  );
+
+  const editorActive = Boolean(snapshot.worldEditor?.editorActive);
+  const inputCtrl = useInputController(controlSettings, inputActions, settingsOpen || (dockOpen && dockTab === 'admin') || editorActive);
+
+  // Utility shortcuts (Admin F9, Hide Dock H, Slot select 1-4, World Editor Q/G/R/S & Undo/Redo/Copy/Paste/Dup/Del)
   useEffect(() => {
     const isTypingTarget = (el: EventTarget | null) => {
       if (!(el instanceof HTMLElement)) return false;
-      return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable;
+      return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable;
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (isTypingTarget(e.target)) return;
-      const k = e.key.toLowerCase();
-      if (e.key === 'Shift') sceneRef.current?.setInput('sprint', true);
-      else if (k === 'arrowleft' || k === 'a') sceneRef.current?.setInput('left', true);
-      else if (k === 'arrowright' || k === 'd') sceneRef.current?.setInput('right', true);
-      else if (k === 'arrowup' || k === 'w') sceneRef.current?.setInput('up', true);
-      else if (k === 'arrowdown' || k === 's') sceneRef.current?.setInput('down', true);
-      else if (k === 'q') sceneRef.current?.setInput('turnLeft', true);
-      else if (k === 'r') sceneRef.current?.setInput('turnRight', true);
-      else if (k === 'f') handleEmote();
-      else if (k === 'e' || e.key === ' ') {
+      if (e.key === 'F9') {
         e.preventDefault();
-        interact();
-      } else if (k === 'h') setDockOpen((open) => !open);
-      else if (k === 'v') setCamMode((m) => (m === 'first' ? 'shop' : m === 'shop' ? 'follow' : 'first'));
+        setDockTab((prev) => (dockOpen && prev === 'admin' ? 'play' : 'admin'));
+        setDockOpen((v) => !v);
+        return;
+      }
+      if (settingsOpen) {
+        if (e.key === 'Escape') setSettingsOpen(false);
+        return;
+      }
+      const k = e.key.toLowerCase();
+      if (editorActive && sceneRef.current) {
+        const ctrl = e.ctrlKey || e.metaKey;
+        if (ctrl && k === 'z') {
+          e.preventDefault();
+          const label = e.shiftKey ? sceneRef.current.redoWorldEdit() : sceneRef.current.undoWorldEdit();
+          if (label) setStatus(`${e.shiftKey ? 'Redid' : 'Undid'}: ${label}`);
+          return;
+        }
+        if (ctrl && k === 'y') {
+          e.preventDefault();
+          const label = sceneRef.current.redoWorldEdit();
+          if (label) setStatus(`Redid: ${label}`);
+          return;
+        }
+        if (ctrl && k === 'c') {
+          e.preventDefault();
+          const count = sceneRef.current.copyEditorSelection();
+          if (count > 0) setStatus(`Copied ${count} item(s).`);
+          return;
+        }
+        if (ctrl && k === 'v') {
+          e.preventDefault();
+          sceneRef.current.pasteEditorSelection();
+          persistState(stateRef.current, false, true);
+          return;
+        }
+        if (ctrl && k === 'd') {
+          e.preventDefault();
+          sceneRef.current.duplicateEditorSelection();
+          persistState(stateRef.current, false, true);
+          return;
+        }
+        if (e.key === 'Delete' || e.key === 'Backspace') {
+          e.preventDefault();
+          sceneRef.current.deleteEditorSelection();
+          persistState(stateRef.current, false, true);
+          return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          if (snapshot.worldEditor?.armedAssetId) {
+            sceneRef.current.armAssetPlacement(null);
+          } else if ((snapshot.worldEditor?.selection.length ?? 0) > 0) {
+            sceneRef.current.clearEditorSelection();
+          } else {
+            handleToggleWorldEditor(false);
+          }
+          return;
+        }
+        if (!ctrl) {
+          if (k === 'q') {
+            sceneRef.current.setWorldEditorTool('select');
+            return;
+          }
+          if (k === 'g' || k === 'w') {
+            sceneRef.current.setWorldEditorTool('move');
+            return;
+          }
+          if (k === 'r' || k === 'e') {
+            sceneRef.current.setWorldEditorTool('rotate');
+            return;
+          }
+          if (k === 's') {
+            sceneRef.current.setWorldEditorTool('scale');
+            return;
+          }
+          if (k === 'f') {
+            sceneRef.current.focusCameraOnSelection();
+            return;
+          }
+        }
+      }
+      if (k === 'h') setDockOpen((open) => !open);
       else if (k === '1') setSelectedCode('A1');
       else if (k === '2') setSelectedCode('B2');
       else if (k === '3') setSelectedCode('C3');
       else if (k === '4') setSelectedCode('D4');
+      else if (k === 'z' || e.key === 'Control') {
+        if (sceneRef.current?.isFlyMode()) sceneRef.current?.setInput('flyDown', true);
+      } else if (e.key === 'Escape' && selectedCitizenId) {
+        sceneRef.current?.selectCitizen(null);
+      }
     };
     const onKeyUp = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase();
-      if (e.key === 'Shift') sceneRef.current?.setInput('sprint', false);
-      else if (k === 'arrowleft' || k === 'a') sceneRef.current?.setInput('left', false);
-      else if (k === 'arrowright' || k === 'd') sceneRef.current?.setInput('right', false);
-      else if (k === 'arrowup' || k === 'w') sceneRef.current?.setInput('up', false);
-      else if (k === 'arrowdown' || k === 's') sceneRef.current?.setInput('down', false);
-      else if (k === 'q') sceneRef.current?.setInput('turnLeft', false);
-      else if (k === 'r') sceneRef.current?.setInput('turnRight', false);
+      if (k === 'z' || e.key === 'Control') sceneRef.current?.setInput('flyDown', false);
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
@@ -2136,9 +2444,17 @@ export default function App() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [interact, handleEmote]);
+  }, [
+    settingsOpen,
+    selectedCitizenId,
+    editorActive,
+    snapshot.worldEditor?.armedAssetId,
+    snapshot.worldEditor?.selection.length,
+    handleToggleWorldEditor,
+    persistState,
+  ]);
 
-  const bindHold = (dir: 'left' | 'right' | 'up' | 'down') => ({
+  const bindHold = (dir: 'left' | 'right' | 'up' | 'down' | 'flyUp' | 'flyDown') => ({
     onPointerDown: () => sceneRef.current?.setInput(dir, true),
     onPointerUp: () => sceneRef.current?.setInput(dir, false),
     onPointerLeave: () => sceneRef.current?.setInput(dir, false),
@@ -2151,11 +2467,17 @@ export default function App() {
   const frontItem = snapshot.frontWantCode ? getItemByCode(snapshot.frontWantCode) : null;
   const matchesFront = Boolean(frontItem && frontItem.code === selectedCode && selectedStock > 0);
   const canAction = matchesFront || (selectedStock > 0 && paidCents >= selectedPrice);
-  const placeName = getCityPlace(snapshot.currentPlace).name;
+  const placeName = snapshot.currentBuildingId
+    ? getBuildingDef(snapshot.currentBuildingId).shortLabel
+    : snapshot.currentDistrictId && snapshot.currentPlace === 'plaza'
+      ? DISTRICT_MAP[snapshot.currentDistrictId].shortName
+      : getCityPlace(snapshot.currentPlace).name;
 
   const aimLabel = useMemo(() => {
     const t = snapshot.aimTarget;
     if (!t) return null;
+    if (t === 'interior_door') return 'Toggle / Exit Interior Door';
+    if (t === 'building_door') return snapshot.aimDoorLabel ?? 'Enter / Exit Building';
     if (t === 'door') return snapshot.currentPlace === 'shop' ? 'Step out to City' : 'Enter Vending Shop';
     if (t === 'fountain') return 'Fountain wish (+$1.25 / ◆)';
     if (t === 'market') return `Wholesale refill (${formatCurrency(WHOLESALE_FULL_COST_CENTS)})`;
@@ -2168,10 +2490,20 @@ export default function App() {
     if (t === 'mystery_crate') return 'Open Golden Mystery Crate!';
     if (frontItem) return `${snapshot.frontIsVip ? 'VIP · ' : ''}Serve ${frontItem.name} (${frontItem.code})`;
     return 'Vending machine';
-  }, [snapshot.aimTarget, snapshot.currentPlace, snapshot.frontIsVip, frontItem, restockCostCents, state.tipJarCents, state.musicEnabled]);
+  }, [
+    snapshot.aimTarget,
+    snapshot.aimDoorLabel,
+    snapshot.currentPlace,
+    snapshot.frontIsVip,
+    frontItem,
+    restockCostCents,
+    state.tipJarCents,
+    state.musicEnabled,
+  ]);
 
   const tabs: { id: DockTab; label: string; activeClass: string }[] = [
     { id: 'play', label: 'Play', activeClass: 'bg-sky-400 text-slate-950' },
+    { id: 'hybrid', label: 'Hybrid Hub', activeClass: 'bg-cyan-400 text-slate-950' },
     { id: 'myshop', label: 'My Shop', activeClass: 'bg-emerald-400 text-slate-950' },
     { id: 'stock', label: 'Stock', activeClass: 'bg-teal-400 text-slate-950' },
     {
@@ -2181,10 +2513,20 @@ export default function App() {
     },
     { id: 'city', label: 'City', activeClass: 'bg-fuchsia-400 text-slate-950' },
     { id: 'crew', label: 'Crew', activeClass: 'bg-violet-400 text-slate-950' },
-    { id: 'chars', label: 'Chars (29)', activeClass: 'bg-lime-400 text-slate-950' },
+    { id: 'chars', label: `Chars (${CHARACTER_ROSTER.length})`, activeClass: 'bg-lime-400 text-slate-950' },
     { id: 'upgrades', label: 'Upgrades', activeClass: 'bg-cyan-400 text-slate-950' },
     { id: 'history', label: 'Stats', activeClass: 'bg-white text-slate-950' },
+    { id: 'admin', label: 'Admin', activeClass: 'bg-fuchsia-500 text-white' },
   ];
+
+  const selectedCitizen = useMemo(() => {
+    if (!selectedCitizenId) return null;
+    return (
+      snapshot.citySim?.citizens.find((c) => c.id === selectedCitizenId) ??
+      sceneRef.current?.getCitizenById(selectedCitizenId) ??
+      null
+    );
+  }, [selectedCitizenId, snapshot.citySim]);
 
   return (
     <div className="min-h-screen w-full flex flex-col bg-[#090d16] text-slate-100 safe-top safe-bottom">
@@ -2245,8 +2587,17 @@ export default function App() {
           </button>
           <button
             type="button"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="Controls and device settings"
+            className="min-h-[34px] inline-flex items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-slate-200 hover:bg-white/[0.08] border border-white/[0.1] whitespace-nowrap"
+          >
+            <Sliders className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
+            <span className="hidden sm:inline">Controls</span>
+          </button>
+          <button
+            type="button"
             onClick={() => persistState(state, true)}
-            className="min-h-[34px] inline-flex items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-slate-200 hover:bg-white/[0.08] border border-white/[0.1]"
+            className="min-h-[34px] inline-flex items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-slate-200 hover:bg-white/[0.08] border border-white/[0.1] whitespace-nowrap"
           >
             <Save className="h-3.5 w-3.5" aria-hidden="true" />
             <span className="hidden sm:inline">Save</span>
@@ -2258,6 +2609,93 @@ export default function App() {
       <main className="w-full max-w-6xl mx-auto px-3 sm:px-6 py-2.5 sm:py-3.5 flex-1 flex flex-col gap-2.5">
         <div className="relative w-full overflow-hidden rounded-2xl border border-white/[0.12] bg-[#090d16] aspect-[16/10] max-h-[530px] min-h-[260px]">
           <div ref={mountRef} className="absolute inset-0 w-full h-full" />
+
+          {!contextLost && (
+            <CitizenBalanceOverlay
+              ref={balanceOverlayRef}
+              visible={controlSettings.showBalanceLabels && !settingsOpen}
+              onSelectCitizen={(id) => sceneRef.current?.selectCitizen(id)}
+            />
+          )}
+
+          {!contextLost && selectedCitizen && !settingsOpen && (
+            <div className="absolute right-3 top-14 z-20 pointer-events-none">
+              <CitizenInfoCard
+                citizen={selectedCitizen}
+                relation={snapshot.citySim?.hybrid?.relations[selectedCitizen.id] ?? null}
+                ownedBusinesses={snapshot.citySim?.hybrid?.ownedBusinesses ?? []}
+                isFollowing={snapshot.followCitizenId === selectedCitizen.id}
+                isControlled={snapshot.controlledCitizenId === selectedCitizen.id}
+                lastActionFeedback={citizenFeedback}
+                onClose={() => {
+                  setCitizenFeedback(null);
+                  sceneRef.current?.selectCitizen(null);
+                }}
+                onVisitBuilding={(buildingId) => {
+                  handleTeleportBuilding(buildingId);
+                  sceneRef.current?.selectCitizen(null);
+                }}
+                onEnterHome={(homeId) => {
+                  handleEnterHome(homeId);
+                  sceneRef.current?.selectCitizen(null);
+                }}
+                onInteract={(citizenId, action, buildingId) => {
+                  const sim = sceneRef.current?.getCitySim();
+                  if (!sim) return;
+                  const res = sim.interactWithCitizen(citizenId, action, buildingId);
+                  setCitizenFeedback(res.message);
+                  setStatus(res.message);
+                  sceneRef.current?.emitCityRefresh();
+                  persistState(stateRef.current, false, true);
+                  playSelectSound(stateRef.current.soundEnabled);
+                }}
+                onToggleFollow={(citizenId) => {
+                  const next = snapshot.followCitizenId === citizenId ? null : citizenId;
+                  sceneRef.current?.setFollowCitizen(next);
+                  setCamMode(next ? 'follow' : 'first');
+                }}
+                onToggleControl={(citizenId) => {
+                  const next = snapshot.controlledCitizenId === citizenId ? null : citizenId;
+                  sceneRef.current?.setControlledCitizen(next);
+                  setCamMode(next ? 'follow' : 'first');
+                }}
+              />
+            </div>
+          )}
+
+          {/* Active 3D Plot Placement Banner */}
+          {snapshot.placementModeBlueprintId && !contextLost && (
+            <div className="pointer-events-auto absolute top-14 left-1/2 -translate-x-1/2 z-20 rounded-xl border border-cyan-300/60 bg-slate-950/92 px-3.5 py-2 flex items-center gap-3 text-xs text-cyan-100 shadow-xl">
+              <span className="font-semibold">Click anywhere on clear city ground to place your building</span>
+              <button
+                type="button"
+                onClick={() => sceneRef.current?.setPlacementMode(null)}
+                className="px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 font-bold text-[11px] whitespace-nowrap"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+
+          {/* Active Follow / Citizen Direct Control Exit Banner */}
+          {(snapshot.controlledCitizenId || snapshot.followCitizenId) && !contextLost && (
+            <div className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 z-20 rounded-xl border border-sky-300/50 bg-slate-950/92 px-3.5 py-1.5 flex items-center gap-2.5 text-xs text-sky-100 shadow-xl">
+              <span className="font-mono">
+                {snapshot.controlledCitizenId ? 'Controlling Citizen (WASD to walk)' : 'Following Citizen Camera'}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  sceneRef.current?.setControlledCitizen(null);
+                  sceneRef.current?.setFollowCitizen(null);
+                  setCamMode('first');
+                }}
+                className="px-2.5 py-1 rounded-lg bg-cyan-400 text-slate-950 font-bold text-[11px] whitespace-nowrap"
+              >
+                Return to Avatar
+              </button>
+            </div>
+          )}
 
           {camMode === 'first' && !contextLost && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
@@ -2272,48 +2710,64 @@ export default function App() {
             </div>
           )}
 
-          {/* Top-left place, clock, population, open/closed & queue indicator */}
-          <div className="hud-surface pointer-events-none absolute top-3 left-3 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-lg px-2.5 py-1.5 text-xs font-mono tabular-nums text-sky-100">
-            <span className="text-slate-300">{placeName}</span>
-            {snapshot.citySim && (
-              <>
-                <span className="text-slate-600">·</span>
-                <span className="text-sky-200">
-                  D{snapshot.citySim.day} {snapshot.citySim.timeLabel}
-                </span>
-                <span className="text-slate-600">·</span>
-                <span className="text-slate-200">
-                  Pop {snapshot.citySim.population.currentPopulation}
-                </span>
-                <span className="text-slate-600">·</span>
-                <span
-                  className={`font-bold ${
-                    snapshot.citySim.playerShopOpen ? 'text-emerald-400' : 'text-rose-400'
-                  }`}
-                >
-                  {snapshot.citySim.playerShopOpen ? 'OPEN' : 'CLOSED'}
-                </span>
-              </>
-            )}
-            <span className="text-slate-600">·</span>
-            <span>Queue {snapshot.queueCount}</span>
-            {frontItem && (
-              <>
-                <span className="text-slate-600">·</span>
-                {snapshot.frontIsAlien ? (
-                  <span className="text-lime-400 font-bold mr-1">ALIEN</span>
-                ) : snapshot.frontIsVip ? (
-                  <span className="text-amber-300 mr-1">VIP</span>
-                ) : snapshot.frontArchetype ? (
-                  <span className="text-slate-400 mr-1">{getCharacterMeta(snapshot.frontArchetype).name}</span>
-                ) : null}
-                <span style={{ color: frontItem.accentHex }}>{frontItem.name}</span>
-              </>
-            )}
-          </div>
+          {/* Top-left place, clock, population, open/closed & role indicator */}
+          {!editorActive && (
+            <div className="hud-surface pointer-events-none absolute top-3 left-3 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-lg px-2.5 py-1.5 text-xs font-mono tabular-nums text-sky-100">
+              <span className="text-slate-300">{placeName}</span>
+              {snapshot.citySim && (
+                <>
+                  <span className="text-slate-600">·</span>
+                  <span className="text-sky-200">
+                    D{snapshot.citySim.day} {snapshot.citySim.timeLabel}
+                  </span>
+                  <span className="text-slate-600">·</span>
+                  <span className="text-slate-200">
+                    Pop {snapshot.citySim.population.currentPopulation}
+                  </span>
+                  <span className="text-slate-600">·</span>
+                  <span
+                    className={`font-bold ${
+                      snapshot.citySim.playerShopOpen ? 'text-emerald-400' : 'text-rose-400'
+                    }`}
+                  >
+                    {snapshot.citySim.playerShopOpen ? 'OPEN' : 'CLOSED'}
+                  </span>
+                  {snapshot.citySim.hybrid && (
+                    <>
+                      <span className="text-slate-600">·</span>
+                      <span className="text-cyan-300 uppercase">
+                        {snapshot.citySim.hybrid.role.replace(/_/g, ' ')}
+                      </span>
+                    </>
+                  )}
+                </>
+              )}
+              <span className="text-slate-600">·</span>
+              <span>Queue {snapshot.queueCount}</span>
+              {snapshot.flyMode && (
+                <>
+                  <span className="text-slate-600">·</span>
+                  <span className="text-sky-300 font-bold">FLY {snapshot.flyAltitude ?? 0}m</span>
+                </>
+              )}
+              {frontItem && (
+                <>
+                  <span className="text-slate-600">·</span>
+                  {snapshot.frontIsAlien ? (
+                    <span className="text-lime-400 font-bold mr-1">ALIEN</span>
+                  ) : snapshot.frontIsVip ? (
+                    <span className="text-amber-300 mr-1">VIP</span>
+                  ) : snapshot.frontArchetype ? (
+                    <span className="text-slate-400 mr-1">{getCharacterMeta(snapshot.frontArchetype).name}</span>
+                  ) : null}
+                  <span style={{ color: frontItem.accentHex }}>{frontItem.name}</span>
+                </>
+              )}
+            </div>
+          )}
 
-          {/* Floating Exit Home chip whenever player is inside a furnished residential home */}
-          {snapshot.currentHomeId && (
+          {/* Floating Exit Home / Building chips whenever inside an interior */}
+          {!editorActive && snapshot.currentHomeId && (
             <button
               type="button"
               onClick={handleExitHome}
@@ -2322,70 +2776,638 @@ export default function App() {
               Exit {getHomeInterior(snapshot.currentHomeId)?.name ?? 'Home'} → Street
             </button>
           )}
+          {!editorActive && snapshot.currentBuildingId && (
+            <button
+              type="button"
+              onClick={handleExitBuilding}
+              className="absolute top-12 left-3 min-h-[30px] px-3 rounded-lg bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-xs font-bold shadow-lg"
+            >
+              Exit {getBuildingDef(snapshot.currentBuildingId).shortLabel} → Street
+            </button>
+          )}
 
-          {/* Top-right Lighting & Camera controls */}
-          <div className="absolute top-3 right-3 flex items-center gap-1.5">
-            <div className="hud-surface hidden md:flex items-center gap-0.5 rounded-lg p-1">
-              {(['day', 'sunset', 'night'] as LightingPreset[]).map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => setLightingPreset(preset)}
-                  className={`min-h-[26px] px-2 rounded-md text-[11px] font-semibold capitalize ${
-                    state.lightingPreset === preset ? 'bg-amber-400 text-slate-950' : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  {preset}
-                </button>
-              ))}
-            </div>
-            <div className="hud-surface flex items-center gap-0.5 rounded-lg p-1">
-              {(
-                [
-                  { id: 'first', label: '1st View' },
-                  { id: 'shop', label: 'Shop' },
-                  { id: 'follow', label: 'Follow' },
-                ] as { id: CameraMode; label: string }[]
-              ).map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setCamMode(m.id)}
-                  className={`min-h-[26px] px-2 rounded-md text-[11px] font-semibold ${
-                    camMode === m.id ? 'bg-sky-400 text-slate-950' : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {!contextLost && (aimLabel || snapshot.proximity) && (
-            <div className="hud-surface pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-lg px-3.5 py-1.5 text-xs font-medium text-amber-200 whitespace-nowrap">
-              {aimLabel
-                ? `Click / E · ${aimLabel}`
-                : snapshot.proximity === 'mystery_crate'
-                  ? 'Golden Mystery Crate · Press E to claim!'
-                  : snapshot.proximity === 'door'
-                    ? 'Glass entrance · Press E to step outside'
-                    : snapshot.proximity === 'fountain'
-                      ? 'Plaza fountain · Press E for wish'
-                      : snapshot.proximity === 'market'
-                        ? `Wholesale Market · Press E (${formatCurrency(WHOLESALE_FULL_COST_CENTS)})`
-                        : snapshot.proximity === 'arcade'
-                          ? `Arcade · Press E to spin capsule`
-                          : snapshot.proximity === 'cafe'
-                            ? 'Corner Cafe · Press E for VIP flyers'
-                            : snapshot.proximity === 'crate'
-                              ? `Crate · Press E to restock`
-                              : 'Press E to interact'}
+          {/* Top-right Admin, 3D Editor, Inspector, Lighting & Camera controls */}
+          {!editorActive && (
+            <div className="absolute top-3 right-3 flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleToggleWorldEditor(true)}
+                className="hud-surface min-h-[32px] px-2.5 rounded-lg inline-flex items-center gap-1 text-[11px] font-semibold text-sky-200 hover:text-white border border-sky-400/40 whitespace-nowrap shrink-0"
+                title="Open 3D World Editor"
+              >
+                <Move className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
+                <span className="hidden sm:inline">3D Editor</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDockTab('admin');
+                  setDockOpen(true);
+                }}
+                className="hud-surface min-h-[32px] px-2.5 rounded-lg inline-flex items-center gap-1 text-[11px] font-semibold text-fuchsia-200 hover:text-white border border-fuchsia-400/35 whitespace-nowrap shrink-0"
+              >
+                <ShieldCheck className="h-3.5 w-3.5 text-fuchsia-300" aria-hidden="true" />
+                <span className="hidden sm:inline">Admin</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDockTab('admin');
+                  setDockOpen(true);
+                }}
+                className="hud-surface min-h-[32px] px-2.5 rounded-lg inline-flex items-center gap-1 text-[11px] font-semibold text-cyan-200 hover:text-white whitespace-nowrap shrink-0"
+              >
+                <Activity className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
+                <span className="hidden sm:inline">Inspector</span>
+              </button>
+              <div className="hud-surface hidden md:flex items-center gap-0.5 rounded-lg p-1">
+                {(['day', 'sunset', 'night'] as LightingPreset[]).map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setLightingPreset(preset)}
+                    className={`min-h-[26px] px-2 rounded-md text-[11px] font-semibold capitalize ${
+                      state.lightingPreset === preset ? 'bg-amber-400 text-slate-950' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={handleToggleFly}
+                className={`hud-surface min-h-[32px] px-2.5 rounded-lg inline-flex items-center gap-1 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  snapshot.flyMode
+                    ? 'bg-sky-400 text-slate-950 border-sky-300'
+                    : 'text-sky-200 hover:text-white'
+                }`}
+                title="Toggle Fly Mode (G)"
+              >
+                <Feather className={`h-3.5 w-3.5 ${snapshot.flyMode ? 'text-slate-950' : 'text-sky-400'}`} aria-hidden="true" />
+                <span>{snapshot.flyMode ? 'Land' : 'Fly'}</span>
+              </button>
+              <div className="hud-surface flex items-center gap-0.5 rounded-lg p-1">
+                {(
+                  [
+                    { id: 'first', label: '1st View' },
+                    { id: 'shop', label: 'Shop' },
+                    { id: 'follow', label: 'Follow' },
+                  ] as { id: CameraMode; label: string }[]
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setCamMode(m.id)}
+                    className={`min-h-[26px] px-2 rounded-md text-[11px] font-semibold whitespace-nowrap ${
+                      camMode === m.id ? 'bg-sky-400 text-slate-950' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
-          {camMode === 'first' && !contextLost && !aimLabel && !snapshot.proximity && (
+          {/* 3D World Editor Floating Ribbon & Overlay Drawers */}
+          {editorActive && snapshot.worldEditor && !contextLost && (
+            <>
+              <div className="pointer-events-none absolute top-2.5 left-2.5 right-2.5 flex flex-wrap items-center justify-between gap-1.5">
+                <div className="pointer-events-auto bg-[#090d16]/95 border border-white/[0.14] rounded-lg p-1 flex flex-wrap items-center gap-1 shadow-xl">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleWorldEditor(false)}
+                    className="h-7 px-2.5 rounded-md bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/40 text-rose-100 text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    Exit Editor
+                  </button>
+                  <span className="h-4 w-px bg-white/[0.1]" aria-hidden="true" />
+                  {(
+                    [
+                      { id: 'select', label: 'Select', key: 'Q', icon: MousePointer },
+                      { id: 'move', label: 'Move', key: 'G', icon: Move },
+                      { id: 'rotate', label: 'Rotate', key: 'R', icon: RotateCw },
+                      { id: 'scale', label: 'Scale', key: 'S', icon: Maximize2 },
+                    ] as const
+                  ).map((tool) => {
+                    const Icon = tool.icon;
+                    const active = snapshot.worldEditor?.activeTool === tool.id;
+                    return (
+                      <button
+                        key={tool.id}
+                        type="button"
+                        onClick={() => sceneRef.current?.setWorldEditorTool(tool.id)}
+                        title={`${tool.label} (${tool.key})`}
+                        className={`h-7 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                          active ? 'bg-sky-400 text-slate-950' : 'text-slate-200 hover:bg-white/[0.08]'
+                        }`}
+                      >
+                        <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span className="hidden sm:inline">{tool.label}</span>
+                      </button>
+                    );
+                  })}
+                  <span className="h-4 w-px bg-white/[0.1]" aria-hidden="true" />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      sceneRef.current?.updateGridSnapSettings({
+                        gridEnabled: !snapshot.worldEditor?.gridEnabled,
+                      })
+                    }
+                    className={`h-7 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                      snapshot.worldEditor.gridEnabled
+                        ? 'bg-cyan-500/25 border border-cyan-400/50 text-cyan-200'
+                        : 'text-slate-300 hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    <Grid className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="hidden md:inline">Grid</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      sceneRef.current?.updateGridSnapSettings({
+                        snapEnabled: !snapshot.worldEditor?.snapEnabled,
+                      })
+                    }
+                    className={`h-7 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                      snapshot.worldEditor.snapEnabled
+                        ? 'bg-amber-500/25 border border-amber-400/50 text-amber-200'
+                        : 'text-slate-300 hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    <Magnet className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="font-mono tabular-nums">{snapshot.worldEditor.gridSize}m</span>
+                  </button>
+                  <span className="h-4 w-px bg-white/[0.1]" aria-hidden="true" />
+                  <button
+                    type="button"
+                    disabled={!snapshot.worldEditor.canUndo}
+                    onClick={() => sceneRef.current?.undoWorldEdit()}
+                    title="Undo (Ctrl+Z)"
+                    className="h-7 px-2 rounded-md text-slate-200 hover:bg-white/[0.08] disabled:opacity-35"
+                  >
+                    <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!snapshot.worldEditor.canRedo}
+                    onClick={() => sceneRef.current?.redoWorldEdit()}
+                    title="Redo (Ctrl+Y)"
+                    className="h-7 px-2 rounded-md text-slate-200 hover:bg-white/[0.08] disabled:opacity-35"
+                  >
+                    <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                  {snapshot.worldEditor.selection.length > 0 && (
+                    <>
+                      <span className="h-4 w-px bg-white/[0.1]" aria-hidden="true" />
+                      <button
+                        type="button"
+                        onClick={() => sceneRef.current?.copyEditorSelection()}
+                        title="Copy (Ctrl+C)"
+                        className="h-7 px-2 rounded-md text-slate-200 hover:bg-white/[0.08]"
+                      >
+                        <Clipboard className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sceneRef.current?.duplicateEditorSelection();
+                          persistState(stateRef.current, false, true);
+                        }}
+                        title="Duplicate (Ctrl+D)"
+                        className="h-7 px-2 rounded-md text-cyan-200 hover:bg-cyan-500/20"
+                      >
+                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => sceneRef.current?.toggleLockEditorSelection()}
+                        title="Toggle Lock"
+                        className="h-7 px-2 rounded-md text-slate-200 hover:bg-white/[0.08]"
+                      >
+                        <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sceneRef.current?.deleteEditorSelection();
+                          persistState(stateRef.current, false, true);
+                        }}
+                        title="Delete (Del)"
+                        className="h-7 px-2 rounded-md text-rose-300 hover:bg-rose-500/20"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                <div className="pointer-events-auto bg-[#090d16]/95 border border-white/[0.14] rounded-lg p-1 flex items-center gap-1 shadow-xl">
+                  <button
+                    type="button"
+                    onClick={() => setEditorDockMode((m) => (m === 'assets' ? 'none' : 'assets'))}
+                    className={`h-7 px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                      editorDockMode === 'assets'
+                        ? 'bg-emerald-400 text-slate-950'
+                        : 'text-emerald-200 hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    <Boxes className="h-3.5 w-3.5" aria-hidden="true" />
+                    Quick Place
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditorDockMode((m) => (m === 'inspector' ? 'none' : 'inspector'))}
+                    className={`h-7 px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                      editorDockMode === 'inspector'
+                        ? 'bg-sky-400 text-slate-950'
+                        : 'text-sky-200 hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    <Sliders className="h-3.5 w-3.5" aria-hidden="true" />
+                    Inspector
+                    {snapshot.worldEditor.selection.length > 0 && (
+                      <span className="font-mono tabular-nums">({snapshot.worldEditor.selection.length})</span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDockTab('admin');
+                      setDockOpen(true);
+                    }}
+                    className="h-7 px-2.5 rounded-md text-[11px] font-semibold text-fuchsia-200 hover:bg-white/[0.08] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5 text-fuchsia-300" aria-hidden="true" />
+                    <span className="hidden sm:inline">Admin</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Placement or Overlap Banner */}
+              {snapshot.worldEditor.armedAssetId ? (
+                <div className="pointer-events-auto absolute top-14 left-1/2 -translate-x-1/2 bg-[#090d16]/95 border border-emerald-400/50 rounded-lg px-3 py-1.5 text-[11px] font-semibold text-emerald-200 flex items-center gap-2 shadow-xl whitespace-nowrap">
+                  <span>
+                    Placing: {worldAssetRegistry.getById(snapshot.worldEditor.armedAssetId)?.name ?? snapshot.worldEditor.armedAssetId} · Click ground in 3D
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => sceneRef.current?.armAssetPlacement(null)}
+                    className="px-2 py-0.5 rounded bg-white/[0.1] hover:bg-white/[0.2] text-slate-100 text-[10px]"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : snapshot.worldEditor.primaryWarnings.length > 0 ? (
+                <div className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 bg-[#090d16]/95 border border-amber-400/50 rounded-lg px-3 py-1 text-[11px] text-amber-200 flex items-center gap-1.5 shadow-xl">
+                  <AlertTriangle className="h-3.5 w-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+                  <span>{snapshot.worldEditor.primaryWarnings.join(' · ')}</span>
+                </div>
+              ) : null}
+
+              {/* Left Floating Quick Place Kitbash Drawer */}
+              {editorDockMode === 'assets' && (
+                <div className="pointer-events-auto absolute top-14 left-2.5 w-[290px] sm:w-[325px] max-h-[calc(100%-76px)] overflow-y-auto rounded-lg bg-[#090d16]/95 border border-white/[0.14] p-2.5 shadow-2xl">
+                  <div className="flex items-center justify-between gap-2 pb-1.5 mb-2 border-b border-white/[0.08]">
+                    <span className="text-[11px] font-bold text-slate-100">Asset Quick Place</span>
+                    <button
+                      type="button"
+                      onClick={() => setEditorDockMode('none')}
+                      className="text-slate-400 hover:text-white p-0.5"
+                      aria-label="Close quick place"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <AdminAssetLibrary
+                    compact
+                    armedAssetId={snapshot.worldEditor.armedAssetId}
+                    onArmAsset={(assetId) => {
+                      const next = snapshot.worldEditor?.armedAssetId === assetId ? null : assetId;
+                      sceneRef.current?.armAssetPlacement(next);
+                    }}
+                    onSpawnNear={(assetId) => {
+                      const res = sceneRef.current?.spawnAssetNearCamera(assetId);
+                      if (res) setStatus(res.message);
+                      persistState(stateRef.current, false, true);
+                    }}
+                  />
+                </div>
+              )}
+
+              {/* Right Floating Selection Inspector Drawer */}
+              {editorDockMode === 'inspector' && (
+                <div className="pointer-events-auto absolute top-14 right-2.5 w-[295px] sm:w-[330px] max-h-[calc(100%-76px)] overflow-y-auto rounded-lg bg-[#090d16]/95 border border-white/[0.14] p-2.5 shadow-2xl text-[11px]">
+                  <div className="flex items-center justify-between gap-2 pb-1.5 mb-2 border-b border-white/[0.08]">
+                    <span className="text-[11px] font-bold text-slate-100">
+                      {snapshot.worldEditor.primaryLabel ?? 'Selection Inspector'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setEditorDockMode('none')}
+                      className="text-slate-400 hover:text-white p-0.5"
+                      aria-label="Close inspector"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  {(() => {
+                    const primary = snapshot.worldEditor.selection[0];
+                    const sim = sceneRef.current?.getCitySim();
+                    if (!primary || !sim) {
+                      return (
+                        <div className="py-5 text-center text-slate-400 text-[11px]">
+                          Click any building, tree, road, furniture, or vehicle in the 3D scene to inspect and edit it.
+                        </div>
+                      );
+                    }
+                    if (primary.kind === 'building') {
+                      const bDef = getBuildingDef(primary.id);
+                      return (
+                        <AdminBuildingInspector
+                          building={bDef}
+                          finance={sim.getBusinessFinances()[bDef.id]}
+                          locked={sim.worldEditor.isBuildingLocked(bDef.id)}
+                          isBaseBuilding={Boolean(getMasterBuildingDef(bDef.id))}
+                          onUpdateConfig={(patch) => {
+                            sceneRef.current?.configureBuildingFromEditor(bDef.id, patch);
+                            persistState(stateRef.current, false, true);
+                          }}
+                          onUpdateFinance={(fPatch) => {
+                            sim.adminUpdateBusiness(bDef.id, fPatch);
+                            sceneRef.current?.emitCityRefresh();
+                          }}
+                          onDuplicate={() => {
+                            const res = sceneRef.current?.duplicateBuildingFromEditor(bDef.id);
+                            if (res) setStatus(res.message);
+                            persistState(stateRef.current, false, true);
+                          }}
+                          onRestoreDefault={() => {
+                            const res = sceneRef.current?.restoreBuildingFromEditor(bDef.id);
+                            if (res) setStatus(res.message);
+                            persistState(stateRef.current, false, true);
+                          }}
+                          onDelete={() => {
+                            const res = sceneRef.current?.deleteBuildingFromEditor(bDef.id);
+                            if (res) setStatus(res.message);
+                            persistState(stateRef.current, false, true);
+                          }}
+                          onTeleport={() => handleTeleportBuilding(bDef.id)}
+                          onEnter={() => handleEnterBuilding(bDef.id)}
+                        />
+                      );
+                    }
+                    if (primary.kind === 'object') {
+                      const obj = sim.worldEditor.placedObjects.find((o) => o.id === primary.id);
+                      if (!obj) return null;
+                      return (
+                        <div className="flex flex-col gap-2">
+                          <label className="flex flex-col gap-1">
+                            <span className="text-[10px] text-slate-400">Name</span>
+                            <input
+                              type="text"
+                              value={obj.name}
+                              onChange={(e) =>
+                                sceneRef.current?.updateSelectedObjectProps(obj.id, { name: e.target.value })
+                              }
+                              className="h-7 px-2 rounded bg-[#101828] border border-white/[0.12]"
+                            />
+                          </label>
+                          <div className="grid grid-cols-3 gap-1.5 font-mono tabular-nums">
+                            <label className="flex flex-col gap-0.5">
+                              <span className="text-[10px] font-sans text-slate-400">X</span>
+                              <input
+                                type="number"
+                                step="0.5"
+                                value={obj.x}
+                                onChange={(e) =>
+                                  sceneRef.current?.updateSelectedObjectProps(obj.id, {
+                                    x: parseFloat(e.target.value) || 0,
+                                  })
+                                }
+                                className="h-7 px-1.5 rounded bg-[#101828] border border-white/[0.12]"
+                              />
+                            </label>
+                            <label className="flex flex-col gap-0.5">
+                              <span className="text-[10px] font-sans text-slate-400">Z</span>
+                              <input
+                                type="number"
+                                step="0.5"
+                                value={obj.z}
+                                onChange={(e) =>
+                                  sceneRef.current?.updateSelectedObjectProps(obj.id, {
+                                    z: parseFloat(e.target.value) || 0,
+                                  })
+                                }
+                                className="h-7 px-1.5 rounded bg-[#101828] border border-white/[0.12]"
+                              />
+                            </label>
+                            <label className="flex flex-col gap-0.5">
+                              <span className="text-[10px] font-sans text-slate-400">Rot°</span>
+                              <input
+                                type="number"
+                                step="15"
+                                value={Math.round((obj.rotY * 180) / Math.PI)}
+                                onChange={(e) =>
+                                  sceneRef.current?.updateSelectedObjectProps(obj.id, {
+                                    rotY: ((parseFloat(e.target.value) || 0) * Math.PI) / 180,
+                                  })
+                                }
+                                className="h-7 px-1.5 rounded bg-[#101828] border border-white/[0.12]"
+                              />
+                            </label>
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5 font-mono tabular-nums">
+                            <label className="flex flex-col gap-0.5">
+                              <span className="text-[10px] font-sans text-slate-400">Scale</span>
+                              <input
+                                type="number"
+                                step="0.1"
+                                min="0.2"
+                                max="6"
+                                value={obj.scale[0]}
+                                onChange={(e) => {
+                                  const v = Math.max(0.2, Math.min(6, parseFloat(e.target.value) || 1));
+                                  sceneRef.current?.updateSelectedObjectProps(obj.id, { scale: [v, v, v] });
+                                }}
+                                className="h-7 px-1.5 rounded bg-[#101828] border border-white/[0.12]"
+                              />
+                            </label>
+                            <label className="flex flex-col gap-0.5">
+                              <span className="text-[10px] font-sans text-slate-400">Color</span>
+                              <input
+                                type="color"
+                                value={`#${(obj.colorHex >>> 0).toString(16).padStart(6, '0').slice(-6)}`}
+                                onChange={(e) =>
+                                  sceneRef.current?.updateSelectedObjectProps(obj.id, {
+                                    colorHex: parseInt(e.target.value.replace('#', ''), 16) || obj.colorHex,
+                                  })
+                                }
+                                className="h-7 w-full rounded bg-[#101828] border border-white/[0.12]"
+                              />
+                            </label>
+                          </div>
+                          <div className="flex items-center gap-1.5 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => sceneRef.current?.focusCameraOnSelection()}
+                              className="flex-1 h-7 rounded bg-white/[0.08] hover:bg-white/[0.15] font-semibold"
+                            >
+                              Focus
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                sceneRef.current?.duplicateEditorSelection();
+                                persistState(stateRef.current, false, true);
+                              }}
+                              className="flex-1 h-7 rounded bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-200 font-semibold"
+                            >
+                              Duplicate
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                sceneRef.current?.deleteEditorSelection();
+                                persistState(stateRef.current, false, true);
+                              }}
+                              className="flex-1 h-7 rounded bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 font-semibold"
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    }
+                    const car = sceneRef.current?.getVehicleSpecs().find((v) => v.id === primary.id);
+                    if (!car) return null;
+                    return (
+                      <div className="flex flex-col gap-2">
+                        <div className="text-[10px] font-mono text-slate-400">
+                          {car.id} · {car.kind} · {car.isParked ? 'Parked' : 'Driving'}
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5 font-mono tabular-nums">
+                          <label className="flex flex-col gap-0.5">
+                            <span className="text-[10px] font-sans text-slate-400">Speed (m/s)</span>
+                            <input
+                              type="number"
+                              step="0.5"
+                              min="0"
+                              max="30"
+                              value={car.speed}
+                              onChange={(e) =>
+                                sceneRef.current?.updateVehicleFromEditor(car.id, {
+                                  speed: Math.max(0, parseFloat(e.target.value) || 0),
+                                })
+                              }
+                              className="h-7 px-1.5 rounded bg-[#101828] border border-white/[0.12]"
+                            />
+                          </label>
+                          <label className="flex flex-col gap-0.5">
+                            <span className="text-[10px] font-sans text-slate-400">Paint</span>
+                            <input
+                              type="color"
+                              value={`#${(car.colorHex >>> 0).toString(16).padStart(6, '0').slice(-6)}`}
+                              onChange={(e) =>
+                                sceneRef.current?.updateVehicleFromEditor(car.id, {
+                                  colorHex: parseInt(e.target.value.replace('#', ''), 16) || car.colorHex,
+                                })
+                              }
+                              className="h-7 w-full rounded bg-[#101828] border border-white/[0.12]"
+                            />
+                          </label>
+                        </div>
+                        <div className="flex items-center gap-1.5 pt-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              sceneRef.current?.updateVehicleFromEditor(car.id, { isParked: !car.isParked })
+                            }
+                            className="flex-1 h-7 rounded bg-white/[0.08] hover:bg-white/[0.15] font-semibold"
+                          >
+                            {car.isParked ? 'Resume Drive' : 'Park Here'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              sceneRef.current?.deleteVehicleFromEditor(car.id);
+                              persistState(stateRef.current, false, true);
+                            }}
+                            className="flex-1 h-7 rounded bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 font-semibold"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+
+              <div className="pointer-events-none hidden sm:block absolute bottom-2.5 left-2.5 bg-[#090d16]/90 border border-white/[0.1] rounded-lg px-2.5 py-1 text-[10.5px] text-slate-300">
+                Click select · Drag orbit · Right-drag or WASD pan · Wheel zoom · Q/G/R/S gizmos · Shift+Click multi-select
+              </div>
+            </>
+          )}
+
+          {!contextLost && !editorActive && snapshot.flyMode && (
+            <div className="absolute right-3 bottom-14 flex flex-col gap-1.5">
+              <button
+                type="button"
+                aria-label="Fly up"
+                {...bindHold('flyUp')}
+                className="hud-surface min-h-[40px] min-w-[40px] px-2.5 inline-flex items-center justify-center gap-1 rounded-xl text-sky-200 hover:text-white active:bg-sky-400 active:text-slate-950 text-xs font-semibold"
+              >
+                <ArrowUp className="h-4 w-4" aria-hidden="true" />
+                <span>Up</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Fly down"
+                {...bindHold('flyDown')}
+                className="hud-surface min-h-[40px] min-w-[40px] px-2.5 inline-flex items-center justify-center gap-1 rounded-xl text-sky-200 hover:text-white active:bg-sky-400 active:text-slate-950 text-xs font-semibold"
+              >
+                <ArrowDown className="h-4 w-4" aria-hidden="true" />
+                <span>Down</span>
+              </button>
+            </div>
+          )}
+
+          {!contextLost && !editorActive && (aimLabel || snapshot.proximity) && (
+            <div className="hud-surface pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-lg px-3.5 py-1.5 text-xs font-medium text-amber-200 whitespace-nowrap">
+              {aimLabel
+                ? `Click / E · ${aimLabel}`
+                : snapshot.proximity === 'interior_exit'
+                  ? `Exit Doorway · Press E to return outside`
+                  : snapshot.proximity === 'building_door'
+                    ? `${snapshot.aimDoorLabel ?? 'Building Door'} · Press E`
+                    : snapshot.proximity === 'mystery_crate'
+                      ? 'Golden Mystery Crate · Press E to claim!'
+                      : snapshot.proximity === 'door'
+                        ? 'Glass entrance · Press E to step outside'
+                        : snapshot.proximity === 'fountain'
+                          ? 'Plaza fountain · Press E for wish'
+                          : snapshot.proximity === 'market'
+                            ? `Wholesale Market · Press E (${formatCurrency(WHOLESALE_FULL_COST_CENTS)})`
+                            : snapshot.proximity === 'arcade'
+                              ? `Arcade · Press E to spin capsule`
+                              : snapshot.proximity === 'cafe'
+                                ? 'Corner Cafe · Press E for VIP flyers'
+                                : snapshot.proximity === 'crate'
+                                  ? `Crate · Press E to restock`
+                                  : 'Press E to interact'}
+            </div>
+          )}
+
+          {camMode === 'first' && !editorActive && !contextLost && !aimLabel && !snapshot.proximity && (
             <div className="hud-surface pointer-events-none hidden sm:block absolute bottom-3 left-3 rounded-lg px-2.5 py-1 text-[11px] text-slate-300">
-              Drag to look · WASD walk · Shift sprint · F wave
+              {snapshot.flyMode
+                ? 'Drag to look · WASD fly · Space up · C down · Shift boost · G land'
+                : 'Drag to look · WASD walk · Shift sprint · G fly · F wave'}
             </div>
           )}
 
@@ -2467,6 +3489,18 @@ export default function App() {
                   </p>
 
                   <div className="order-2 sm:order-3 flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleToggleFly}
+                      className={`min-h-[40px] px-2.5 rounded-xl font-semibold text-xs whitespace-nowrap inline-flex items-center gap-1 border ${
+                        snapshot.flyMode
+                          ? 'bg-sky-400 hover:bg-sky-300 border-sky-300 text-slate-950'
+                          : 'bg-sky-500/20 hover:bg-sky-500/35 border-sky-400/35 text-sky-100'
+                      }`}
+                    >
+                      <Feather className="h-3.5 w-3.5" aria-hidden="true" />
+                      {snapshot.flyMode ? 'Land (G)' : 'Fly (G)'}
+                    </button>
                     <button
                       type="button"
                       onClick={handleEmote}
@@ -2602,6 +3636,25 @@ export default function App() {
               </>
             )}
 
+            {dockTab === 'hybrid' && (
+              <HybridHub
+                scene={sceneRef.current}
+                citySim={snapshot.citySim}
+                placementBlueprintId={snapshot.placementModeBlueprintId}
+                followCitizenId={snapshot.followCitizenId}
+                controlledCitizenId={snapshot.controlledCitizenId}
+                onStatusToast={(msg) => setStatus(msg)}
+                onPersistNow={() => persistState(stateRef.current, false, true)}
+                onSelectCitizen={(id) => sceneRef.current?.selectCitizen(id)}
+                onTeleportBuilding={handleTeleportBuilding}
+                onSetSimSpeed={handleSetSimSpeed}
+                onOpenAdmin={() => {
+                  setDockTab('admin');
+                  setDockOpen(true);
+                }}
+              />
+            )}
+
             {dockTab === 'stock' && (
               <DockStock
                 state={state}
@@ -2647,9 +3700,13 @@ export default function App() {
               <DockCity
                 state={state}
                 currentPlace={snapshot.currentPlace}
+                currentDistrictId={snapshot.currentDistrictId}
                 nowMs={nowMs}
                 citySim={snapshot.citySim}
                 onVisitPlace={handleVisitPlace}
+                onTeleportDistrict={handleTeleportDistrict}
+                onTeleportBuilding={handleTeleportBuilding}
+                onEnterBuilding={handleEnterBuilding}
                 onBuyKiosk={handleBuyKiosk}
                 onCollectCityIncome={handleCollectCityIncome}
                 onWholesaleRestock={() => restockShelves(true)}
@@ -2660,6 +3717,11 @@ export default function App() {
                 onTogglePlayerShop24h={handleTogglePlayerShop24h}
                 onEnterHome={handleEnterHome}
                 currentHomeId={snapshot.currentHomeId}
+                onSelectCitizen={(id) => sceneRef.current?.selectCitizen(id)}
+                onOpenAdmin={() => {
+                  setDockTab('admin');
+                  setDockOpen(true);
+                }}
               />
             )}
 
@@ -2694,9 +3756,87 @@ export default function App() {
             )}
 
             {dockTab === 'history' && <DockHistory state={state} onResetShop={handleResetShop} />}
+
+            {dockTab === 'admin' && (
+              <AdminPanel
+                scene={sceneRef.current}
+                citySim={snapshot.citySim}
+                shopState={state}
+                perf={snapshot.perf}
+                worldEditor={snapshot.worldEditor}
+                onLaunch3DEditor={() => {
+                  setDockTab('play');
+                  handleToggleWorldEditor(true);
+                }}
+                onSetSimSpeed={handleSetSimSpeed}
+                onTeleportBuilding={handleTeleportBuilding}
+                onEnterBuilding={handleEnterBuilding}
+                onSaveNow={() => persistState(stateRef.current, false, true)}
+                onRestoreBackup={(json) => {
+                  try {
+                    const parsed = JSON.parse(json) as PersistedShopState;
+                    if (!parsed || typeof parsed !== 'object') return false;
+                    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
+                    window.location.reload();
+                    return true;
+                  } catch {
+                    return false;
+                  }
+                }}
+                onExportJson={() => {
+                  try {
+                    const data = {
+                      ...stateRef.current,
+                      citySim: sceneRef.current?.getCitySim().serialize() ?? stateRef.current.citySim,
+                    };
+                    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `coindrop_city_d${snapshot.citySim?.day ?? 1}.json`;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    URL.revokeObjectURL(url);
+                  } catch {
+                    // ignore download error
+                  }
+                }}
+                onResetWorld={handleResetShop}
+                onForceRefresh={() => sceneRef.current?.emitCityRefresh()}
+                onClose={() => setDockTab('play')}
+              />
+            )}
           </section>
         )}
       </main>
+
+      {!settingsOpen && !editorActive && (
+        <VirtualControls
+          settings={controlSettings}
+          showTouch={inputCtrl.showTouchControls}
+          showGamepad={inputCtrl.showGamepadPrompts}
+          gamepadName={inputCtrl.gamepadName}
+          flyMode={Boolean(snapshot.flyMode)}
+          onAnalogMove={(x, y) => sceneRef.current?.setAnalogMove(x, y)}
+          onSprint={(active) => sceneRef.current?.setInput('sprint', active)}
+          onFlyUp={(active) => sceneRef.current?.setInput('flyUp', active)}
+          onFlyDown={(active) => sceneRef.current?.setInput('flyDown', active)}
+          onInteract={interact}
+          onFlyToggle={handleToggleFly}
+          onCameraCycle={handleCycleCamera}
+          onEmote={handleEmote}
+        />
+      )}
+
+      <ControlSettingsModal
+        open={settingsOpen}
+        settings={controlSettings}
+        detectedDevice={inputCtrl.detectedDevice}
+        gamepadName={inputCtrl.gamepadName}
+        onChange={setControlSettings}
+        onClose={() => setSettingsOpen(false)}
+      />
     </div>
   );
 }

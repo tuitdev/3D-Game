@@ -14,6 +14,7 @@ import {
   UpgradeConfig,
   VendingItemConfig,
 } from '../types/vending';
+import { SMOOTH_CHARACTER_DEFS } from '../three/smoothCharacters';
 
 export const SLOT_CODES: SlotCode[] = ['A1', 'B2', 'C3', 'D4'];
 
@@ -76,6 +77,24 @@ export const CHARACTER_ROSTER: CharacterRosterItem[] = [
   { id: 'tv_chef', name: 'TV Chef', role: 'HD Voxel', homeLabel: 'Pine Duplex', accentHex: '#fb7185', bodyHex: '#ffffff', detailHex: '#d7262b', group: 'voxel' },
   { id: 'race_driver', name: 'Race Driver', role: 'HD Voxel', homeLabel: 'Cedar Lofts', accentHex: '#f87171', bodyHex: '#d7262b', detailHex: '#ffffff', group: 'voxel' },
   { id: 'magician', name: 'Magician', role: 'HD Voxel · VIP', homeLabel: 'Elm Villa', accentHex: '#33e6ff', bodyHex: '#15151b', detailHex: '#6a2c91', group: 'voxel' },
+  // 54 Smooth 3D Characters
+  ...SMOOTH_CHARACTER_DEFS.map((d): CharacterRosterItem => {
+    const hex = (n: number) => `#${n.toString(16).padStart(6, '0')}`;
+    const body = d.jacket ?? d.under;
+    const detail = d.apron ?? d.scarf ?? d.hatColor ?? d.bottom;
+    const accent = d.propColor ?? d.scarf ?? d.hatColor ?? d.jacket ?? d.under;
+    return {
+      id: d.id,
+      name: d.name,
+      role: `Smooth · ${d.role}`,
+      homeLabel: d.homeLabel,
+      accentHex: hex(accent),
+      bodyHex: hex(body),
+      detailHex: hex(detail),
+      group: 'smooth',
+      sex: d.sex,
+    };
+  }),
   { id: 'my_character', name: 'My Character', role: 'Custom Owner', homeLabel: 'Vending Shop', accentHex: '#38bdf8', bodyHex: '#7c3aed', detailHex: '#f5b700', group: 'city' },
 ];
 

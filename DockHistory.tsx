@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Trash2 } from 'lucide-react';
-import { SHOP_ITEMS, formatCurrency, formatSignedCurrency } from './inventory';
-import { HistoryKind, PersistedShopState } from './vending';
+import { SHOP_ITEMS, formatCurrency, formatSignedCurrency } from '../data/inventory';
+import { HistoryKind, PersistedShopState } from '../types/vending';
 
 type HistoryFilter = 'all' | HistoryKind;
 
@@ -23,6 +23,7 @@ export function DockHistory({ state, onResetShop }: DockHistoryProps) {
 
   const visible =
     filter === 'all' ? state.history : state.history.filter((entry) => entry.kind === filter);
+
   const netCents = state.lifetimeEarnedCents - state.totalSpentCents;
   const maxSold = Math.max(1, ...SHOP_ITEMS.map((i) => state.soldByCode[i.code] ?? 0));
 
@@ -35,39 +36,29 @@ export function DockHistory({ state, onResetShop }: DockHistoryProps) {
             <span className="text-slate-400 mr-1">Earned</span>
             <strong className="text-emerald-400">{formatCurrency(state.lifetimeEarnedCents)}</strong>
           </span>
-          <span className="text-slate-700" aria-hidden="true">
-            ·
-          </span>
+          <span className="text-slate-700" aria-hidden="true">·</span>
           <span>
             <span className="text-slate-400 mr-1">Spent</span>
             <strong className="text-rose-400">{formatCurrency(state.totalSpentCents)}</strong>
           </span>
-          <span className="text-slate-700" aria-hidden="true">
-            ·
-          </span>
+          <span className="text-slate-700" aria-hidden="true">·</span>
           <span>
             <span className="text-slate-400 mr-1">Net</span>
             <strong className={netCents >= 0 ? 'text-slate-100' : 'text-rose-300'}>
               {formatSignedCurrency(netCents)}
             </strong>
           </span>
-          <span className="text-slate-700 hidden sm:inline" aria-hidden="true">
-            ·
-          </span>
+          <span className="text-slate-700 hidden sm:inline" aria-hidden="true">·</span>
           <span className="hidden sm:inline">
             <span className="text-slate-400 mr-1">VIPs</span>
             <strong className="text-amber-300">{state.vipsServed}</strong>
           </span>
-          <span className="text-slate-700 hidden md:inline" aria-hidden="true">
-            ·
-          </span>
+          <span className="text-slate-700 hidden md:inline" aria-hidden="true">·</span>
           <span className="hidden md:inline">
             <span className="text-slate-400 mr-1">Cleaned</span>
             <strong className="text-sky-300">{state.litterCleaned}</strong>
           </span>
-          <span className="text-slate-700 hidden lg:inline" aria-hidden="true">
-            ·
-          </span>
+          <span className="text-slate-700 hidden lg:inline" aria-hidden="true">·</span>
           <span className="hidden lg:inline">
             <span className="text-slate-400 mr-1">Best streak</span>
             <strong className="text-slate-100">{state.bestStreak}</strong>

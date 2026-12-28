@@ -1,6 +1,6 @@
 import { Power, Users } from 'lucide-react';
-import { SHOP_STAFF, formatCurrency, getStaffUpgradeCost } from './inventory';
-import { PersistedShopState, StaffConfig, StaffId } from './vending';
+import { SHOP_STAFF, formatCurrency, getStaffUpgradeCost } from '../data/inventory';
+import { PersistedShopState, StaffConfig, StaffId } from '../types/vending';
 
 interface DockCrewProps {
   state: PersistedShopState;
@@ -9,12 +9,7 @@ interface DockCrewProps {
   onToggleStaff: (id: StaffId) => void;
 }
 
-export function DockCrew({
-  state,
-  workerStatus,
-  onHireOrUpgradeStaff,
-  onToggleStaff,
-}: DockCrewProps) {
+export function DockCrew({ state, workerStatus, onHireOrUpgradeStaff, onToggleStaff }: DockCrewProps) {
   const hiredCount = SHOP_STAFF.filter((s) => (state.staffLevels[s.id] ?? 0) > 0).length;
 
   return (

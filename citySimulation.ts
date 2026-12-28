@@ -1,529 +1,140 @@
-import { BuildingDef, BuildingId, OccupationDef, OccupationId } from '../types/vending';
+import {
+  CITY_ROAD_RECTS,
+  DISTRICTS,
+  DISTRICT_MAP,
+  EW_AVENUES_Z,
+  MASTER_CITY_BUILDINGS,
+  MASTER_OCCUPATIONS,
+  NS_AVENUES_FULL_X,
+  validateCityWorld,
+} from './cityMasterRegistry';
+import { BuildingDef, BuildingId, DistrictId, OccupationId } from '../types/vending';
 
-export const CITY_BUILDINGS: BuildingDef[] = [
-  // Shops & Commercial (each with its own working schedule!)
-  {
-    id: 'shop',
-    name: 'CoinDrop Vending Shop',
-    shortLabel: 'Vending Shop',
-    kind: 'shop',
-    openHour: 7,
-    closeHour: 23,
-    doorPos: [0.2, 8.6],
-    bodyPos: [0, 2.35],
-    size: [21.6, 6.5, 11.8],
-    bodyColor: 0x0f172a,
-    accentColor: 0x0284c7,
-    signFg: '#38bdf8',
-    signText: 'COINDROP',
-    desiredStaff: 3,
-    facingYaw: 0,
-  },
-  {
-    id: 'market',
-    name: 'Wholesale Market',
-    shortLabel: 'Market',
-    kind: 'shop',
-    openHour: 6,
-    closeHour: 20,
-    doorPos: [-12.5, 20.1],
-    bodyPos: [-12.5, 23.8],
-    size: [9.5, 6.8, 6.4],
-    bodyColor: 0x1e3a2f,
-    accentColor: 0x15803d,
-    signFg: '#4ade80',
-    signText: 'WHOLESALE',
-    desiredStaff: 2,
-    facingYaw: Math.PI,
-    hasKiosk: 'market',
-  },
-  {
-    id: 'arcade',
-    name: 'Neon Arcade',
-    shortLabel: 'Arcade',
-    kind: 'shop',
-    openHour: 10,
-    closeHour: 1, // crosses midnight: open 10:00 -> 01:00
-    doorPos: [0.8, 20.2],
-    bodyPos: [0.8, 24.0],
-    size: [9.8, 8.2, 6.4],
-    bodyColor: 0x2e1065,
-    accentColor: 0x7c3aed,
-    signFg: '#e879f9',
-    signText: 'ARCADE',
-    desiredStaff: 1,
-    facingYaw: Math.PI,
-    hasKiosk: 'arcade',
-  },
-  {
-    id: 'cafe',
-    name: 'Corner Cafe',
-    shortLabel: 'Cafe',
-    kind: 'shop',
-    openHour: 7,
-    closeHour: 22,
-    doorPos: [13.5, 20.1],
-    bodyPos: [13.5, 23.8],
-    size: [9.2, 6.4, 6.4],
-    bodyColor: 0x4c1d24,
-    accentColor: 0xe11d48,
-    signFg: '#fb7185',
-    signText: 'CORNER CAFE',
-    desiredStaff: 2,
-    facingYaw: Math.PI,
-    hasKiosk: 'cafe',
-  },
-  {
-    id: 'restaurant',
-    name: 'Bistro 3D Restaurant',
-    shortLabel: 'Restaurant',
-    kind: 'shop',
-    openHour: 11,
-    closeHour: 23,
-    doorPos: [24.5, 10.1],
-    bodyPos: [24.5, 6.4],
-    size: [8.4, 6.2, 6.2],
-    bodyColor: 0x7c2d12,
-    accentColor: 0xea580c,
-    signFg: '#fdba74',
-    signText: 'BISTRO 3D',
-    desiredStaff: 2,
-    facingYaw: 0,
-  },
-  {
-    id: 'garage',
-    name: 'Auto Garage',
-    shortLabel: 'Garage',
-    kind: 'workplace',
-    openHour: 7.5,
-    closeHour: 19,
-    doorPos: [36.2, 20.1],
-    bodyPos: [36.2, 23.8],
-    size: [8.8, 5.8, 6.4],
-    bodyColor: 0x334155,
-    accentColor: 0xf59e0b,
-    signFg: '#fde68a',
-    signText: 'AUTO GARAGE',
-    desiredStaff: 1,
-    facingYaw: Math.PI,
-  },
+export const BASE_BUILDING_COUNT = MASTER_CITY_BUILDINGS.length;
+export const CITY_BUILDINGS: BuildingDef[] = [...MASTER_CITY_BUILDINGS];
+export const CITY_OCCUPATIONS = MASTER_OCCUPATIONS;
+export { CITY_ROAD_RECTS, DISTRICTS, DISTRICT_MAP, EW_AVENUES_Z, NS_AVENUES_FULL_X, validateCityWorld };
 
-  // Civic & 24/7 Emergency Services
-  {
-    id: 'hospital',
-    name: 'City Hospital',
-    shortLabel: 'Hospital',
-    kind: 'service',
-    openHour: 0,
-    closeHour: 24,
-    is24h: true,
-    doorPos: [-25.5, 20.0],
-    bodyPos: [-25.5, 24.0],
-    size: [10.8, 9.6, 6.8],
-    bodyColor: 0xe2e8f0,
-    accentColor: 0xef4444,
-    signFg: '#ef4444',
-    signText: 'HOSPITAL',
-    desiredStaff: 2,
-    facingYaw: Math.PI,
-  },
-  {
-    id: 'police',
-    name: 'Police Station',
-    shortLabel: 'Police',
-    kind: 'service',
-    openHour: 0,
-    closeHour: 24,
-    is24h: true,
-    doorPos: [25.5, 20.1],
-    bodyPos: [25.5, 24.0],
-    size: [9.0, 7.2, 6.4],
-    bodyColor: 0x1e3a8a,
-    accentColor: 0x3b82f6,
-    signFg: '#93c5fd',
-    signText: 'POLICE',
-    desiredStaff: 2,
-    facingYaw: Math.PI,
-  },
-  {
-    id: 'school',
-    name: 'Civic School',
-    shortLabel: 'School',
-    kind: 'workplace',
-    openHour: 8,
-    closeHour: 16,
-    doorPos: [-34.0, 10.1],
-    bodyPos: [-34.0, 6.2],
-    size: [10.2, 6.8, 6.6],
-    bodyColor: 0x78350f,
-    accentColor: 0xf59e0b,
-    signFg: '#fde68a',
-    signText: 'SCHOOL',
-    desiredStaff: 1,
-    facingYaw: 0,
-  },
-  {
-    id: 'office',
-    name: 'Metro Office Tower',
-    shortLabel: 'Office',
-    kind: 'workplace',
-    openHour: 8.5,
-    closeHour: 17.5,
-    doorPos: [-21.0, 10.1],
-    bodyPos: [-21.0, 6.0],
-    size: [9.2, 13.0, 6.8],
-    bodyColor: 0x1e293b,
-    accentColor: 0x38bdf8,
-    signFg: '#7dd3fc',
-    signText: 'METRO TOWER',
-    desiredStaff: 2,
-    facingYaw: 0,
-  },
-  {
-    id: 'site',
-    name: 'Build Site',
-    shortLabel: 'Site',
-    kind: 'workplace',
-    openHour: 7,
-    closeHour: 17,
-    doorPos: [36.0, 10.1],
-    bodyPos: [36.0, 6.4],
-    size: [9.0, 7.6, 6.2],
-    bodyColor: 0x475569,
-    accentColor: 0xfacc15,
-    signFg: '#fef08a',
-    signText: 'BUILD SITE',
-    desiredStaff: 1,
-    facingYaw: 0,
-  },
-
-  // Transit Hub (Arrivals & Permanent Departures!)
-  {
-    id: 'busstop',
-    name: 'Transit Hub',
-    shortLabel: 'Transit',
-    kind: 'transit',
-    openHour: 5.5,
-    closeHour: 23.5,
-    doorPos: [-37.0, 11.9],
-    bodyPos: [-37.0, 12.1],
-    size: [5.4, 3.2, 2.2],
-    bodyColor: 0x0f172a,
-    accentColor: 0x22c55e,
-    signFg: '#4ade80',
-    signText: 'TRANSIT HUB',
-    desiredStaff: 1,
-    facingYaw: Math.PI,
-  },
-
-  // 6 Designated Residential Homes
-  {
-    id: 'home_maple',
-    name: 'Maple House',
-    shortLabel: 'Maple',
-    kind: 'home',
-    openHour: 0,
-    closeHour: 24,
-    is24h: true,
-    doorPos: [-26.0, 31.4],
-    bodyPos: [-26.0, 34.8],
-    size: [7.0, 5.2, 5.8],
-    bodyColor: 0x3b4252,
-    accentColor: 0xb91c1c,
-    signFg: '#fca5a5',
-    signText: 'MAPLE 1',
-    desiredStaff: 0,
-    facingYaw: Math.PI,
-  },
-  {
-    id: 'home_oak',
-    name: 'Oak Flats',
-    shortLabel: 'Oak',
-    kind: 'home',
-    openHour: 0,
-    closeHour: 24,
-    is24h: true,
-    doorPos: [-14.0, 31.4],
-    bodyPos: [-14.0, 34.8],
-    size: [7.0, 5.8, 5.8],
-    bodyColor: 0x3f3f46,
-    accentColor: 0xd97706,
-    signFg: '#fcd34d',
-    signText: 'OAK 2',
-    desiredStaff: 0,
-    facingYaw: Math.PI,
-  },
-  {
-    id: 'home_pine',
-    name: 'Pine Duplex',
-    shortLabel: 'Pine',
-    kind: 'home',
-    openHour: 0,
-    closeHour: 24,
-    is24h: true,
-    doorPos: [-2.0, 31.4],
-    bodyPos: [-2.0, 34.8],
-    size: [7.0, 5.4, 5.8],
-    bodyColor: 0x2e3b38,
-    accentColor: 0x059669,
-    signFg: '#6ee7b7',
-    signText: 'PINE 3',
-    desiredStaff: 0,
-    facingYaw: Math.PI,
-  },
-  {
-    id: 'home_cedar',
-    name: 'Cedar Lofts',
-    shortLabel: 'Cedar',
-    kind: 'home',
-    openHour: 0,
-    closeHour: 24,
-    is24h: true,
-    doorPos: [10.0, 31.4],
-    bodyPos: [10.0, 34.8],
-    size: [7.0, 6.2, 5.8],
-    bodyColor: 0x334155,
-    accentColor: 0x0284c7,
-    signFg: '#7dd3fc',
-    signText: 'CEDAR 4',
-    desiredStaff: 0,
-    facingYaw: Math.PI,
-  },
-  {
-    id: 'home_birch',
-    name: 'Birch Court',
-    shortLabel: 'Birch',
-    kind: 'home',
-    openHour: 0,
-    closeHour: 24,
-    is24h: true,
-    doorPos: [22.0, 31.4],
-    bodyPos: [22.0, 34.8],
-    size: [7.0, 5.5, 5.8],
-    bodyColor: 0x3b3348,
-    accentColor: 0x7c3aed,
-    signFg: '#c4b5fd',
-    signText: 'BIRCH 5',
-    desiredStaff: 0,
-    facingYaw: Math.PI,
-  },
-  {
-    id: 'home_elm',
-    name: 'Elm Studios',
-    shortLabel: 'Elm',
-    kind: 'home',
-    openHour: 0,
-    closeHour: 24,
-    is24h: true,
-    doorPos: [34.0, 31.4],
-    bodyPos: [34.0, 34.8],
-    size: [7.0, 6.0, 5.8],
-    bodyColor: 0x3f2e34,
-    accentColor: 0xbe185d,
-    signFg: '#f9a8d4',
-    signText: 'ELM 6',
-    desiredStaff: 0,
-    facingYaw: Math.PI,
-  },
-];
+const MASTER_INDEX = new Map<string, BuildingDef>(MASTER_CITY_BUILDINGS.map((b) => [b.id, b]));
+const BUILDING_INDEX = new Map<string, BuildingDef>(CITY_BUILDINGS.map((b) => [b.id, b]));
+const CUSTOM_BUILDING_IDS = new Set<string>();
 
 export const HOME_IDS: BuildingId[] = CITY_BUILDINGS.filter((b) => b.kind === 'home').map((b) => b.id);
 export const SHOP_IDS: BuildingId[] = CITY_BUILDINGS.filter((b) => b.kind === 'shop').map((b) => b.id);
+export const WORKPLACE_IDS: BuildingId[] = CITY_BUILDINGS.filter((b) => b.kind !== 'home' && b.desiredStaff > 0).map(
+  (b) => b.id
+);
 export const NON_HOME_BUILDINGS: BuildingDef[] = CITY_BUILDINGS.filter((b) => b.kind !== 'home');
 
-export function getBuildingDef(id: BuildingId): BuildingDef {
-  return CITY_BUILDINGS.find((b) => b.id === id) ?? CITY_BUILDINGS[0];
+function syncDerivedBuildingArrays(): void {
+  BUILDING_INDEX.clear();
+  HOME_IDS.length = 0;
+  SHOP_IDS.length = 0;
+  WORKPLACE_IDS.length = 0;
+  NON_HOME_BUILDINGS.length = 0;
+  for (let i = 0; i < CITY_BUILDINGS.length; i++) {
+    const b = CITY_BUILDINGS[i];
+    BUILDING_INDEX.set(b.id, b);
+    if (b.kind === 'home') {
+      HOME_IDS.push(b.id);
+    } else {
+      NON_HOME_BUILDINGS.push(b);
+      if (b.kind === 'shop') SHOP_IDS.push(b.id);
+      if (b.desiredStaff > 0) WORKPLACE_IDS.push(b.id);
+    }
+  }
 }
 
-export const CITY_OCCUPATIONS: Record<OccupationId, OccupationDef> = {
-  shopkeeper: {
-    id: 'shopkeeper',
-    title: 'Shopkeeper',
-    shortTitle: 'Shopkeeper',
-    archetype: 'shopkeeper',
-    workplaceId: 'market',
-    shiftStartHour: 6,
-    shiftEndHour: 18,
-    accentHex: '#f5c400',
-    activityLabel: 'Managing wholesale counter',
-  },
-  cashier: {
-    id: 'cashier',
-    title: 'Cashier',
-    shortTitle: 'Cashier',
-    archetype: 'cashier',
-    workplaceId: 'arcade',
-    shiftStartHour: 10,
-    shiftEndHour: 22,
-    accentHex: '#e2e8f0',
-    activityLabel: 'Running register',
-  },
-  restaurant_worker: {
-    id: 'restaurant_worker',
-    title: 'Restaurant Worker',
-    shortTitle: 'Server',
-    archetype: 'customer',
-    workplaceId: 'restaurant',
-    shiftStartHour: 11,
-    shiftEndHour: 23,
-    accentHex: '#fb923c',
-    activityLabel: 'Serving dining tables',
-  },
-  chef: {
-    id: 'chef',
-    title: 'Chef',
-    shortTitle: 'Chef',
-    archetype: 'chef',
-    workplaceId: 'cafe',
-    shiftStartHour: 7,
-    shiftEndHour: 19,
-    accentHex: '#f87171',
-    activityLabel: 'Cooking hot orders',
-  },
-  police_officer: {
-    id: 'police_officer',
-    title: 'Police Officer',
-    shortTitle: 'Police',
-    archetype: 'security',
-    workplaceId: 'police',
-    shiftStartHour: 6,
-    shiftEndHour: 22,
-    accentHex: '#60a5fa',
-    activityLabel: 'Patrolling avenue',
-  },
-  doctor: {
-    id: 'doctor',
-    title: 'Doctor',
-    shortTitle: 'Doctor',
-    archetype: 'scientist',
-    workplaceId: 'hospital',
-    shiftStartHour: 7,
-    shiftEndHour: 19,
-    accentHex: '#38bdf8',
-    activityLabel: 'Caring for patients',
-  },
-  nurse: {
-    id: 'nurse',
-    title: 'Nurse',
-    shortTitle: 'Nurse',
-    archetype: 'cashier',
-    workplaceId: 'hospital',
-    shiftStartHour: 19,
-    shiftEndHour: 7, // night shift
-    accentHex: '#f472b6',
-    activityLabel: 'Night shift ward rounds',
-  },
-  construction_worker: {
-    id: 'construction_worker',
-    title: 'Construction Worker',
-    shortTitle: 'Builder',
-    archetype: 'worker',
-    workplaceId: 'site',
-    shiftStartHour: 7,
-    shiftEndHour: 17,
-    accentHex: '#fbbf24',
-    activityLabel: 'Building scaffolding',
-  },
-  delivery_driver: {
-    id: 'delivery_driver',
-    title: 'Delivery Driver',
-    shortTitle: 'Delivery',
-    archetype: 'delivery',
-    workplaceId: 'market',
-    shiftStartHour: 7,
-    shiftEndHour: 19,
-    accentHex: '#ef4444',
-    activityLabel: 'Delivering stock boxes',
-  },
-  taxi_driver: {
-    id: 'taxi_driver',
-    title: 'Taxi Driver',
-    shortTitle: 'Taxi',
-    archetype: 'tourist',
-    workplaceId: 'busstop',
-    shiftStartHour: 8,
-    shiftEndHour: 20,
-    accentHex: '#fde047',
-    activityLabel: 'Driving avenue pickups',
-  },
-  bus_driver: {
-    id: 'bus_driver',
-    title: 'Bus Driver',
-    shortTitle: 'Bus',
-    archetype: 'worker',
-    workplaceId: 'busstop',
-    shiftStartHour: 5.5,
-    shiftEndHour: 18,
-    accentHex: '#4ade80',
-    activityLabel: 'Operating transit route',
-  },
-  teacher: {
-    id: 'teacher',
-    title: 'Teacher',
-    shortTitle: 'Teacher',
-    archetype: 'manager',
-    workplaceId: 'school',
-    shiftStartHour: 8,
-    shiftEndHour: 16,
-    accentHex: '#c084fc',
-    activityLabel: 'Teaching classes',
-  },
-  office_worker: {
-    id: 'office_worker',
-    title: 'Office Worker',
-    shortTitle: 'Office',
-    archetype: 'manager',
-    workplaceId: 'office',
-    shiftStartHour: 8.5,
-    shiftEndHour: 17.5,
-    accentHex: '#94a3b8',
-    activityLabel: 'Working at Metro Tower',
-  },
-  mechanic: {
-    id: 'mechanic',
-    title: 'Mechanic',
-    shortTitle: 'Mechanic',
-    archetype: 'worker',
-    workplaceId: 'garage',
-    shiftStartHour: 7.5,
-    shiftEndHour: 19,
-    accentHex: '#f97316',
-    activityLabel: 'Repairing city vehicles',
-  },
-  janitor: {
-    id: 'janitor',
-    title: 'Janitor',
-    shortTitle: 'Janitor',
-    archetype: 'cleaner',
-    workplaceId: 'school',
-    shiftStartHour: 7,
-    shiftEndHour: 16,
-    accentHex: '#2dd4bf',
-    activityLabel: 'Maintaining clean halls',
-  },
-  security_guard: {
-    id: 'security_guard',
-    title: 'Security Guard',
-    shortTitle: 'Security',
-    archetype: 'security',
-    workplaceId: 'shop',
-    shiftStartHour: 8,
-    shiftEndHour: 22,
-    accentHex: '#6366f1',
-    activityLabel: 'Guarding storefront',
-  },
-  unemployed: {
-    id: 'unemployed',
-    title: 'Unemployed Citizen',
-    shortTitle: 'Citizen',
-    archetype: 'student',
-    workplaceId: null,
-    shiftStartHour: 0,
-    shiftEndHour: 0,
-    accentHex: '#a3e635',
-    activityLabel: 'Exploring city plaza',
-  },
-};
+export function getMasterBuildingDef(id: BuildingId): BuildingDef | null {
+  return MASTER_INDEX.get(id) ?? null;
+}
+
+export function upsertRuntimeBuildingDef(def: BuildingDef, markCustom = false): void {
+  const idx = CITY_BUILDINGS.findIndex((b) => b.id === def.id);
+  if (idx >= 0) {
+    CITY_BUILDINGS[idx] = def;
+  } else {
+    CITY_BUILDINGS.push(def);
+  }
+  if (markCustom || !MASTER_INDEX.has(def.id)) {
+    CUSTOM_BUILDING_IDS.add(def.id);
+  }
+  syncDerivedBuildingArrays();
+}
+
+export function removeRuntimeBuildingDef(id: BuildingId): boolean {
+  const idx = CITY_BUILDINGS.findIndex((b) => b.id === id);
+  if (idx < 0) return false;
+  CITY_BUILDINGS.splice(idx, 1);
+  CUSTOM_BUILDING_IDS.delete(id);
+  syncDerivedBuildingArrays();
+  return true;
+}
+
+export function restoreMasterBuildingDefs(): void {
+  CITY_BUILDINGS.length = 0;
+  for (let i = 0; i < MASTER_CITY_BUILDINGS.length; i++) {
+    const b = MASTER_CITY_BUILDINGS[i];
+    CITY_BUILDINGS.push({
+      ...b,
+      doorPos: [...b.doorPos] as [number, number],
+      bodyPos: [...b.bodyPos] as [number, number],
+      size: [...b.size] as [number, number, number],
+    });
+  }
+  CUSTOM_BUILDING_IDS.clear();
+  syncDerivedBuildingArrays();
+}
+
+export function registerCustomBuildingDef(def: BuildingDef): void {
+  upsertRuntimeBuildingDef(def, true);
+}
+
+export function unregisterCustomBuildingDef(id: BuildingId): boolean {
+  if (!CUSTOM_BUILDING_IDS.has(id)) return false;
+  return removeRuntimeBuildingDef(id);
+}
+
+export function clearCustomBuildingDefs(): void {
+  for (const id of Array.from(CUSTOM_BUILDING_IDS)) {
+    unregisterCustomBuildingDef(id);
+  }
+}
+
+export interface CustomRoadWaypointLink {
+  id: string;
+  x1: number;
+  z1: number;
+  x2: number;
+  z2: number;
+}
+
+export const CUSTOM_ROAD_LINKS: CustomRoadWaypointLink[] = [];
+
+export function registerCustomRoadLink(link: CustomRoadWaypointLink): void {
+  const idx = CUSTOM_ROAD_LINKS.findIndex((l) => l.id === link.id);
+  if (idx >= 0) CUSTOM_ROAD_LINKS[idx] = link;
+  else CUSTOM_ROAD_LINKS.push(link);
+}
+
+export function unregisterCustomRoadLink(id: string): boolean {
+  const idx = CUSTOM_ROAD_LINKS.findIndex((l) => l.id === id);
+  if (idx < 0) return false;
+  CUSTOM_ROAD_LINKS.splice(idx, 1);
+  return true;
+}
+
+export function clearCustomRoadLinks(): void {
+  CUSTOM_ROAD_LINKS.length = 0;
+}
+
+export function getBuildingDef(id: BuildingId): BuildingDef {
+  return BUILDING_INDEX.get(id) ?? CITY_BUILDINGS[0];
+}
+
+export function getBuildingsByDistrict(districtId: DistrictId): BuildingDef[] {
+  return CITY_BUILDINGS.filter((b) => b.districtId === districtId);
+}
 
 export const ALL_OCCUPATION_IDS = Object.keys(CITY_OCCUPATIONS) as OccupationId[];
 
@@ -531,11 +142,15 @@ export const CITIZEN_FIRST_NAMES = [
   'Elena', 'Marcus', 'Priya', 'Lucas', 'Hana', 'Devon', 'Sofia', 'Noah',
   'Mila', 'Omar', 'Chloe', 'Ethan', 'Yuki', 'Mateo', 'Aria', 'Liam',
   'Nadia', 'Caleb', 'Zara', 'Julian', 'Tessa', 'Owen', 'Ines', 'Felix',
+  'Marco', 'Giulia', 'Lorenzo', 'Chiara', 'Rafael', 'Camille', 'Soren', 'Freya',
+  'Viktor', 'Amara', 'Dante', 'Beatrice', 'Leonardo', 'Clara', 'Hugo', 'Nina',
 ];
 
 export const CITIZEN_LAST_NAMES = [
   'Brooks', 'Reed', 'Patel', 'Hayes', 'Sato', 'Carter', 'Morales', 'Kim',
   'Bennett', 'Farah', 'Grant', 'Lopez', 'Tanaka', 'Diaz', 'Collins', 'Shaw',
+  'Rossi', 'Conti', 'Moretti', 'Bellini', 'Laurent', 'Weber', 'Keller', 'Navarro',
+  'Vance', 'Lindqvist', 'Kowalski', 'Alvarez', 'Ferrari', 'Richter',
 ];
 
 export function isHourInRange(hour: number, openHour: number, closeHour: number): boolean {
@@ -544,7 +159,6 @@ export function isHourInRange(hour: number, openHour: number, closeHour: number)
   if (openHour < closeHour) {
     return h >= openHour && h < closeHour;
   }
-  // Overnight schedule (e.g. 10 -> 1 or 19 -> 7)
   return h >= openHour || h < closeHour;
 }
 

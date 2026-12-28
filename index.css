@@ -16,6 +16,7 @@
     color: #f1f5f9;
     font-family: var(--font-sans);
     overflow-x: clip;
+    overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
   }
 
@@ -32,6 +33,56 @@
 .hud-surface {
   background-color: rgba(8, 12, 22, 0.88);
   border: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.balance-label-chip {
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  background-color: rgba(9, 13, 22, 0.84);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  color: #ecfdf5;
+  font-size: 11px;
+  line-height: 1.15;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+.balance-label-chip .bal-amt {
+  color: #6ee7b7;
+  font-size: 11px;
+}
+
+.balance-label-chip .bal-sub {
+  color: #cbd5e1;
+  font-size: 9.5px;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.balance-label-chip[data-low="1"] {
+  border-color: rgba(251, 113, 133, 0.65);
+}
+
+.balance-label-chip[data-low="1"] .bal-amt {
+  color: #fda4af;
+}
+
+.balance-label-chip[data-alien="1"] {
+  border-color: rgba(163, 230, 53, 0.7);
+}
+
+.balance-label-chip[data-alien="1"] .bal-amt {
+  color: #bef264;
+}
+
+.balance-label-chip[data-selected="1"] {
+  background-color: rgba(14, 116, 144, 0.94);
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.35), 0 4px 12px rgba(0, 0, 0, 0.45);
+  z-index: 30;
 }
 
 .safe-top {

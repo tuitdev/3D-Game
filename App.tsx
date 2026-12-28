@@ -95,7 +95,7 @@ import { DockStock } from './components/DockStock';
 import { DockUpgrades } from './components/DockUpgrades';
 import { HybridHub } from './components/HybridHub';
 import { VirtualControls } from './components/VirtualControls';
-import { useInputController } from './hooks/useInputController';
+import { useInputController } from './useInputController';
 import { DEFAULT_MY_CHARACTER } from './three/customAvatar';
 import { isSmoothArchetype } from './three/smoothCharacters';
 import { InteractMeta, VendingShopScene } from './three/VendingShopScene';

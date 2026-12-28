@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import {
   BuildingId,
   PlayerShopSettings,
@@ -42,6 +43,25 @@ export interface HomeInteriorTheme {
   hasTrophyCase?: boolean;
   hasGuitarStand?: boolean;
   hasChessTable?: boolean;
+}
+
+export interface HomeSlotAnchor {
+  x: number;
+  z: number;
+  rotY: number;
+}
+
+export interface HomeInteriorAnchor {
+  theme: HomeInteriorTheme;
+  entryPos: [number, number];
+  exitDoorPos: [number, number];
+  bedSlots: HomeSlotAnchor[];
+  daySlots: HomeSlotAnchor[];
+}
+
+export interface HomeInteriorsHandle {
+  anchorsByHome: Partial<Record<BuildingId, HomeInteriorAnchor>>;
+  dispose: () => void;
 }
 
 // Each home has its own real 3D furnished interior positioned in a calm row at z = -34
@@ -338,3 +358,164 @@ export const DEFAULT_PLAYER_SHOP_SETTINGS: PlayerShopSettings = {
     pendant_lights: { enabled: true, offsetX: 0, rotY: 0 },
   },
 };
+
+// =====================================================
+// 3D Home Interior Builder
+// =====================================================
+export function buildHomeInteriors(
+  scene: THREE.Scene,
+  _anisotropy = 1
+): HomeInteriorsHandle {
+  const rootGroup = new THREE.Group();
+  rootGroup.name = 'home_interiors_root';
+
+  const geometries: THREE.BufferGeometry[] = [];
+  const materials: THREE.Material[] = [];
+  const anchorsByHome: Partial<Record<BuildingId, HomeInteriorAnchor>> = {};
+
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    geometries.push(g);
+    return g;
+  };
+  const trackMat = <T extends THREE.Material>(m: T): T => {
+    materials.push(m);
+    return m;
+  };
+
+  for (const theme of HOME_INTERIOR_LIST) {
+    const homeGroup = new THREE.Group();
+    homeGroup.position.set(theme.originX, 0, theme.originZ);
+
+    const wallH = 3.6;
+    const wallT = 0.28;
+    const halfW = theme.roomW / 2;
+    const halfD = theme.roomD / 2;
+
+    const floorMat = trackMat(new THREE.MeshStandardMaterial({ color: theme.floorColor, roughness: 0.72 }));
+    const wallMat = trackMat(new THREE.MeshStandardMaterial({ color: theme.wallColor, roughness: 0.85 }));
+    const accentWallMat = trackMat(new THREE.MeshStandardMaterial({ color: theme.accentWallColor, roughness: 0.75 }));
+    const woodMat = trackMat(new THREE.MeshStandardMaterial({ color: theme.woodColor, roughness: 0.6 }));
+    const rugMat = trackMat(new THREE.MeshStandardMaterial({ color: theme.rugColor, roughness: 0.92 }));
+    const bedMat = trackMat(new THREE.MeshStandardMaterial({ color: theme.bedColor, roughness: 0.82 }));
+    const sofaMat = trackMat(new THREE.MeshStandardMaterial({ color: theme.sofaColor, roughness: 0.78 }));
+    const kitchenMat = trackMat(new THREE.MeshStandardMaterial({ color: theme.kitchenColor, roughness: 0.45 }));
+    const lampMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: theme.lampColor,
+        emissive: theme.lampColor,
+        emissiveIntensity: 0.65,
+        roughness: 0.3,
+      })
+    );
+
+    // Floor & rug
+    const floor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(theme.roomW, 0.2, theme.roomD)), floorMat);
+    floor.position.y = -0.1;
+    floor.receiveShadow = true;
+    homeGroup.add(floor);
+
+    const rug = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.4, 0.04, 3.1)), rugMat);
+    rug.position.set(0, 0.02, 0.4);
+    homeGroup.add(rug);
+
+    // Back, left, right walls
+    const backWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(theme.roomW, wallH, wallT)), accentWallMat);
+    backWall.position.set(0, wallH / 2, -halfD);
+    homeGroup.add(backWall);
+
+    const leftWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wallT, wallH, theme.roomD)), wallMat);
+    leftWall.position.set(-halfW, wallH / 2, 0);
+    homeGroup.add(leftWall);
+
+    const rightWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wallT, wallH, theme.roomD)), wallMat);
+    rightWall.position.set(halfW, wallH / 2, 0);
+    homeGroup.add(rightWall);
+
+    // Exit door marker on front edge
+    const doorFrame = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.5, 2.3, 0.16)), woodMat);
+    doorFrame.position.set(0, 1.15, halfD - 0.1);
+    doorFrame.userData.interactive = 'home';
+    doorFrame.userData.homeExitId = theme.id;
+    homeGroup.add(doorFrame);
+
+    // Primary bed (back-left)
+    const bedFrame = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.1, 0.42, 2.6)), woodMat);
+    bedFrame.position.set(-halfW + 2.1, 0.21, -halfD + 2.2);
+    homeGroup.add(bedFrame);
+
+    const mattress = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.9, 0.28, 2.35)), bedMat);
+    mattress.position.set(-halfW + 2.1, 0.52, -halfD + 2.25);
+    homeGroup.add(mattress);
+
+    if (theme.hasCanopyBed) {
+      const canopy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.3, 0.12, 2.8)), woodMat);
+      canopy.position.set(-halfW + 2.1, 2.55, -halfD + 2.2);
+      homeGroup.add(canopy);
+    }
+
+    const bedSlots: HomeSlotAnchor[] = [
+      { x: theme.originX - halfW + 2.1, z: theme.originZ - halfD + 2.2, rotY: 0 },
+    ];
+
+    if (theme.hasExtraBed) {
+      const extraBed = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.6, 0.45, 2.2)), bedMat);
+      extraBed.position.set(-halfW + 4.5, 0.22, -halfD + 2.0);
+      homeGroup.add(extraBed);
+      bedSlots.push({ x: theme.originX - halfW + 4.5, z: theme.originZ - halfD + 2.0, rotY: 0 });
+    }
+
+    // Sofa (center-right)
+    const sofa = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.8, 0.72, 1.05)), sofaMat);
+    sofa.position.set(1.6, 0.36, -0.8);
+    homeGroup.add(sofa);
+
+    // Kitchen counter (back-right)
+    const counter = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.2, 0.95, 1.0)), kitchenMat);
+    counter.position.set(halfW - 2.3, 0.475, -halfD + 1.4);
+    homeGroup.add(counter);
+
+    if (theme.hasKitchenIsland) {
+      const island = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.4, 0.95, 1.1)), kitchenMat);
+      island.position.set(halfW - 2.5, 0.475, 1.2);
+      homeGroup.add(island);
+    }
+
+    if (theme.hasFireplace) {
+      const hearth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.2, 1.4, 0.6)), woodMat);
+      hearth.position.set(0, 0.7, -halfD + 0.45);
+      homeGroup.add(hearth);
+    }
+
+    // Warm ceiling lamp
+    const lamp = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.28, 12, 10)), lampMat);
+    lamp.position.set(0, wallH - 0.35, 0);
+    homeGroup.add(lamp);
+
+    const daySlots: HomeSlotAnchor[] = [
+      { x: theme.originX + 1.6, z: theme.originZ + 0.6, rotY: Math.PI },
+      { x: theme.originX - 1.8, z: theme.originZ + 1.8, rotY: 0.4 },
+      { x: theme.originX + halfW - 2.3, z: theme.originZ - halfD + 2.8, rotY: 0 },
+    ];
+
+    anchorsByHome[theme.id] = {
+      theme,
+      entryPos: [theme.originX, theme.originZ + halfD - 1.5],
+      exitDoorPos: [theme.originX, theme.originZ + halfD - 0.4],
+      bedSlots,
+      daySlots,
+    };
+
+    rootGroup.add(homeGroup);
+  }
+
+  scene.add(rootGroup);
+
+  return {
+    anchorsByHome,
+    dispose: () => {
+      scene.remove(rootGroup);
+      for (const g of geometries) g.dispose();
+      for (const m of materials) m.dispose();
+    },
+  };
+}

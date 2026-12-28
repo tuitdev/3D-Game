@@ -10,9 +10,9 @@ import {
   Store,
   Users,
 } from 'lucide-react';
-import { formatHour } from './citySimulation';
-import { SHOP_DECOR_CATALOG, SHOP_THEMES } from './homeInteriors';
-import { SHOP_STAFF } from './inventory';
+import { formatHour } from '../data/citySimulation';
+import { SHOP_DECOR_CATALOG, SHOP_THEMES } from '../data/homeInteriors';
+import { SHOP_STAFF } from '../data/inventory';
 import {
   PersistedShopState,
   PlayerShopSettings,
@@ -20,7 +20,7 @@ import {
   ShopScheduleMode,
   ShopThemeId,
   StaffId,
-} from './vending';
+} from '../types/vending';
 
 interface DockMyShopProps {
   settings: PlayerShopSettings;
@@ -93,6 +93,7 @@ export function DockMyShop({
 
   return (
     <div className="flex flex-col gap-3">
+      {/* Top Business Status + Manual Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/[0.08]">
         <div>
           <h3
@@ -151,6 +152,7 @@ export function DockMyShop({
         </div>
       </div>
 
+      {/* Opening Hours + Crew Controls Row */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
         <div className="rounded-xl border border-white/[0.08] bg-white/[0.03] p-2.5 flex flex-col gap-2">
           <div className="flex items-center justify-between text-xs font-semibold text-slate-200">
@@ -187,7 +189,7 @@ export function DockMyShop({
             </label>
           </div>
           <p className="text-[10.5px] text-slate-400">
-            Closing stops new customers, sends crew to finish tasks, and keeps inventory, decor & layout intact.
+            Closing stops new customers, sends crew to finish tasks, and keeps inventory, decor &amp; layout intact.
           </p>
         </div>
 
@@ -210,8 +212,8 @@ export function DockMyShop({
                     lv === 0
                       ? 'bg-white/[0.02] border-white/[0.05] text-slate-500'
                       : active
-                        ? 'bg-emerald-500/12 border-emerald-400/35 text-slate-100'
-                        : 'bg-amber-500/10 border-amber-400/30 text-amber-200'
+                      ? 'bg-emerald-500/12 border-emerald-400/35 text-slate-100'
+                      : 'bg-amber-500/10 border-amber-400/30 text-amber-200'
                   }`}
                 >
                   <div className="flex items-center justify-between font-semibold">
@@ -230,6 +232,7 @@ export function DockMyShop({
         </div>
       </div>
 
+      {/* Interior Design Themes */}
       <div className="flex flex-col gap-1.5">
         <span className="text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5">
           <Palette className="h-3.5 w-3.5 text-violet-300" aria-hidden="true" />
@@ -260,10 +263,11 @@ export function DockMyShop({
         </div>
       </div>
 
+      {/* Furniture & Decor Customization Grid */}
       <div className="flex flex-col gap-1.5">
         <span className="text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5">
           <Sofa className="h-3.5 w-3.5 text-pink-300" aria-hidden="true" />
-          Customize Furniture, Shelves, Lighting & Decor
+          Customize Furniture, Shelves, Lighting &amp; Decor
         </span>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
           {SHOP_DECOR_CATALOG.map((item) => {
@@ -279,9 +283,7 @@ export function DockMyShop({
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="text-[11.5px] font-semibold text-slate-100 truncate">
-                      {item.name}
-                    </div>
+                    <div className="text-[11.5px] font-semibold text-slate-100 truncate">{item.name}</div>
                     <div className="text-[9.5px] text-slate-400 truncate">{item.description}</div>
                   </div>
                   <button

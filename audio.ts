@@ -169,3 +169,69 @@ export function playRestockSound(enabled: boolean): void {
   playTone(ctx, 554, 0.065, 'triangle', 0.055, 0.06);
   playTone(ctx, 659, 0.12, 'triangle', 0.055, 0.12);
 }
+
+export function playDoorSound(enabled: boolean, opening: boolean, locked = false): void {
+  if (!enabled) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  if (locked) {
+    playTone(ctx, 180, 0.05, 'square', 0.03, 0);
+    playTone(ctx, 145, 0.06, 'square', 0.028, 0.06);
+    return;
+  }
+  if (opening) {
+    playTone(ctx, 320, 0.06, 'triangle', 0.045, 0, 480);
+    playTone(ctx, 580, 0.11, 'sine', 0.032, 0.04, 720);
+  } else {
+    playTone(ctx, 260, 0.09, 'triangle', 0.05, 0, 140);
+    playTone(ctx, 115, 0.07, 'sine', 0.055, 0.05);
+  }
+}
+
+let lastStepTime = 0;
+export function playFootstepSound(
+  enabled: boolean,
+  surface: 'marble' | 'wood' | 'stone' | 'asphalt' = 'stone',
+  sprinting = false
+): void {
+  if (!enabled || typeof performance === 'undefined') return;
+  const now = performance.now();
+  const minGap = sprinting ? 230 : 340;
+  if (now - lastStepTime < minGap) return;
+  lastStepTime = now;
+
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  const baseFreq =
+    surface === 'marble' ? 290 : surface === 'wood' ? 165 : surface === 'asphalt' ? 130 : 195;
+  playTone(ctx, baseFreq + Math.random() * 25, 0.035, 'triangle', 0.014, 0, baseFreq * 0.55);
+}
+
+let lastAmbientBell = 0;
+export function updateSpatialAmbience(
+  enabled: boolean,
+  zone: 'vatican' | 'fountain' | 'avenue' | 'shop' | 'quiet',
+  proximityRatio: number
+): void {
+  if (!enabled || typeof performance === 'undefined') return;
+  const now = performance.now();
+  if (now - lastAmbientBell < 4200) return;
+  lastAmbientBell = now;
+
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  const vol = Math.max(0.004, Math.min(0.022, proximityRatio * 0.02));
+
+  if (zone === 'vatican') {
+    // Warm Basilica distant chime resonance
+    playTone(ctx, 440, 1.35, 'sine', vol, 0);
+    playTone(ctx, 554.37, 1.15, 'sine', vol * 0.6, 0.14);
+  } else if (zone === 'fountain') {
+    // Gentle crystalline water chime
+    playTone(ctx, 987.77, 0.35, 'sine', vol * 0.7, 0, 1174);
+  } else if (zone === 'avenue') {
+    // Distant warm traffic hum pulse
+    playTone(ctx, 92, 0.48, 'triangle', vol * 0.65, 0, 76);
+  }
+}
+

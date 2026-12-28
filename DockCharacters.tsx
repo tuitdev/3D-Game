@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Box, Check, Palette, Plus, Sparkles, UserCheck, X } from 'lucide-react';
-import { ALIEN_SUMMON_GEM_COST, CHARACTER_ROSTER } from './inventory';
-import { DEFAULT_MY_CHARACTER } from './customAvatar';
-import { VoxelArchetype } from './voxelCharacters';
+import { ALIEN_SUMMON_GEM_COST, CHARACTER_ROSTER } from '../data/inventory';
+import { DEFAULT_MY_CHARACTER } from '../three/customAvatar';
+import { VoxelArchetype } from '../three/voxelCharacters';
 import {
   CharacterArchetype,
   CustomFaceId,
@@ -11,7 +11,7 @@ import {
   CustomHeldId,
   PersistedShopState,
   PlayerAvatarConfig,
-} from './vending';
+} from '../types/vending';
 
 interface DockCharactersProps {
   state: PersistedShopState;
@@ -19,10 +19,11 @@ interface DockCharactersProps {
   onUpdateCustomAvatar: (config: PlayerAvatarConfig) => void;
   onSelectAvatar: (archetype: CharacterArchetype) => void;
   onSummonAlien: () => void;
-  onInviteVoxel: (archetype: VoxelArchetype) => void;
+  onInviteVoxel: (archetype: VoxelArchetype | CharacterArchetype) => void;
 }
 
-type CharFilter = 'all' | 'voxel' | 'city';
+type CharFilter = 'all' | 'smooth' | 'voxel' | 'city';
+type SexFilter = 'all' | 'f' | 'm';
 
 const SKIN_SWATCHES = ['#fde2c4', '#f2b48b', '#d99a6c', '#a86b42', '#6b4226', '#7ed957'];
 const HAIR_SWATCHES = ['#1f2937', '#6b3e26', '#d97706', '#facc15', '#dc2626', '#7c3aed', '#38bdf8', '#f8fafc'];
@@ -109,8 +110,10 @@ export function DockCharacters({
 }: DockCharactersProps) {
   const canSummonAlien = state.gems >= ALIEN_SUMMON_GEM_COST;
   const [showVoxelHd, setShowVoxelHd] = useState(false);
+  const [showSmoothHd, setShowSmoothHd] = useState(false);
   const [showEditor, setShowEditor] = useState(false);
   const [filter, setFilter] = useState<CharFilter>('all');
+  const [sexFilter, setSexFilter] = useState<SexFilter>('all');
 
   const cfg: PlayerAvatarConfig = { ...DEFAULT_MY_CHARACTER, ...customAvatar };
   const patchAvatar = (partial: Partial<PlayerAvatarConfig>) => {
@@ -118,8 +121,9 @@ export function DockCharacters({
   };
 
   const filtered = CHARACTER_ROSTER.filter((ch) => {
-    if (filter === 'all') return true;
-    return (ch.group ?? 'city') === filter;
+    if (filter !== 'all' && (ch.group ?? 'city') !== filter) return false;
+    if (filter === 'smooth' && sexFilter !== 'all' && ch.sex !== sexFilter) return false;
+    return true;
   });
 
   return (
@@ -131,17 +135,18 @@ export function DockCharacters({
             style={{ fontFamily: 'var(--font-display)' }}
           >
             <UserCheck className="h-4 w-4 text-sky-400" aria-hidden="true" />
-            29 Characters · My Character + 14 City + 14 HD Voxel
+            {CHARACTER_ROSTER.length} Characters · My Character + 14 City + 14 HD Voxel + 54 Smooth
           </h3>
           <p className="text-[11px] text-slate-400">
-            Customize your own playable 3D owner avatar, or tap any character card to wear.
+            Customize your own playable 3D owner avatar, wear any character, or invite them into the city.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
           <div className="inline-flex rounded-lg border border-white/[0.1] bg-white/[0.04] p-0.5 text-[10.5px] font-semibold">
             {([
-              ['all', 'All (29)'],
+              ['all', `All (${CHARACTER_ROSTER.length})`],
+              ['smooth', 'Smooth (54)'],
               ['voxel', 'HD Voxel (14)'],
               ['city', 'City (15)'],
             ] as [CharFilter, string][]).map(([id, label]) => (
@@ -149,7 +154,7 @@ export function DockCharacters({
                 key={id}
                 type="button"
                 onClick={() => setFilter(id)}
-                className={`px-2 py-1 rounded-md ${
+                className={`px-2 py-1 rounded-md whitespace-nowrap ${
                   filter === id ? 'bg-sky-400 text-slate-950' : 'text-slate-300 hover:text-white'
                 }`}
               >
@@ -158,10 +163,32 @@ export function DockCharacters({
             ))}
           </div>
 
+          {filter === 'smooth' && (
+            <div className="inline-flex rounded-lg border border-emerald-400/25 bg-emerald-500/[0.06] p-0.5 text-[10.5px] font-semibold">
+              {([
+                ['all', 'All'],
+                ['f', 'Women'],
+                ['m', 'Men'],
+              ] as [SexFilter, string][]).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setSexFilter(id)}
+                  className={`px-2 py-1 rounded-md whitespace-nowrap ${
+                    sexFilter === id ? 'bg-emerald-400 text-slate-950' : 'text-emerald-200 hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+
           <button
             type="button"
             onClick={() => {
               setShowVoxelHd(false);
+              setShowSmoothHd(false);
               setShowEditor((v) => !v);
             }}
             className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 rounded-xl border text-xs font-semibold whitespace-nowrap ${
@@ -178,6 +205,24 @@ export function DockCharacters({
             type="button"
             onClick={() => {
               setShowEditor(false);
+              setShowVoxelHd(false);
+              setShowSmoothHd((v) => !v);
+            }}
+            className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 rounded-xl border text-xs font-semibold whitespace-nowrap ${
+              showSmoothHd
+                ? 'bg-emerald-500 text-white border-emerald-400'
+                : 'bg-white/[0.06] hover:bg-white/[0.12] text-emerald-200 border-emerald-400/35'
+            }`}
+          >
+            {showSmoothHd ? <X className="h-3.5 w-3.5" aria-hidden="true" /> : <Box className="h-3.5 w-3.5" aria-hidden="true" />}
+            {showSmoothHd ? 'Close Smooth' : '54 Smooth 3D'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setShowEditor(false);
+              setShowSmoothHd(false);
               setShowVoxelHd((v) => !v);
             }}
             className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 rounded-xl border text-xs font-semibold whitespace-nowrap ${
@@ -187,7 +232,7 @@ export function DockCharacters({
             }`}
           >
             {showVoxelHd ? <X className="h-3.5 w-3.5" aria-hidden="true" /> : <Box className="h-3.5 w-3.5" aria-hidden="true" />}
-            {showVoxelHd ? 'Close Preview' : '360° Preview'}
+            {showVoxelHd ? 'Close Preview' : 'HD Voxel 3D'}
           </button>
 
           <button
@@ -230,7 +275,7 @@ export function DockCharacters({
                   className="bg-slate-950/70 border border-white/15 rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-100 w-36 focus:outline-none focus:border-sky-400"
                 />
                 <div className="text-[10px] text-slate-400 mt-0.5">
-                  Shown above your head in Follow & Shop views
+                  Shown above your head in Follow &amp; Shop views
                 </div>
               </div>
             </div>
@@ -342,6 +387,14 @@ export function DockCharacters({
             </div>
           </div>
         </div>
+      ) : showSmoothHd ? (
+        <div className="relative w-full h-[290px] rounded-xl overflow-hidden border border-emerald-400/35 bg-[#eceef2]">
+          <iframe
+            src="/assets/aistudio/smooth_characters_54_b8e8b417.html"
+            title="54 Smooth 3D Characters Turnaround"
+            className="w-full h-full border-0"
+          />
+        </div>
       ) : showVoxelHd ? (
         <div className="relative w-full h-[260px] rounded-xl overflow-hidden border border-violet-400/35 bg-[#eceef2]">
           <iframe
@@ -355,6 +408,7 @@ export function DockCharacters({
           {filtered.map((ch) => {
             const active = state.playerArchetype === ch.id;
             const isVoxel = ch.group === 'voxel';
+            const isSmooth = ch.group === 'smooth';
             const isMine = ch.id === 'my_character';
             return (
               <div
@@ -364,6 +418,8 @@ export function DockCharacters({
                     ? 'bg-sky-400/18 border-sky-400/80'
                     : isMine
                     ? 'bg-sky-500/[0.12] hover:bg-sky-500/[0.2] border-sky-400/45'
+                    : isSmooth
+                    ? 'bg-emerald-500/[0.06] hover:bg-emerald-500/[0.13] border-emerald-400/25'
                     : isVoxel
                     ? 'bg-violet-500/[0.07] hover:bg-violet-500/[0.14] border-violet-400/25'
                     : 'bg-white/[0.035] hover:bg-white/[0.08] border-white/[0.08]'
@@ -430,11 +486,15 @@ export function DockCharacters({
                   </button>
                 )}
 
-                {isVoxel && (
+                {(isVoxel || isSmooth) && (
                   <button
                     type="button"
-                    onClick={() => onInviteVoxel(ch.id as VoxelArchetype)}
-                    className="mt-0.5 w-full inline-flex items-center justify-center gap-1 py-0.5 rounded-md bg-violet-500/25 hover:bg-violet-500/45 text-violet-100 text-[9.5px] font-semibold border border-violet-400/35"
+                    onClick={() => onInviteVoxel(ch.id)}
+                    className={`mt-0.5 w-full inline-flex items-center justify-center gap-1 py-0.5 rounded-md text-[9.5px] font-semibold border ${
+                      isSmooth
+                        ? 'bg-emerald-500/20 hover:bg-emerald-500/40 text-emerald-100 border-emerald-400/35'
+                        : 'bg-violet-500/25 hover:bg-violet-500/45 text-violet-100 border-violet-400/35'
+                    }`}
                     title={`Invite ${ch.name} to the city & shop`}
                   >
                     <Plus className="h-2.5 w-2.5" aria-hidden="true" />

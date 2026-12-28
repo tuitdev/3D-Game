@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smooth Characters - 14 Figures</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #eceef2; overflow: hidden; font-family: system-ui, -apple-system, sans-serif; color: #2a2c33; }
+  #c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #title { position: fixed; left: 16px; top: 12px; font-size: 20px; font-weight: 600; letter-spacing: 0.4px; pointer-events: none; }
+  #filters { position: fixed; right: 12px; top: 12px; display: flex; gap: 6px; }
+  #filters button { background: #ffffff; color: #2a2c33; border: 1px solid #c9ccd6; border-radius: 8px; padding: 5px 10px; font-size: 12px; cursor: pointer; }
+  #filters button.on { background: #2a2c33; color: #ffffff; border-color: #2a2c33; }
+  #sex { position: fixed; left: 16px; top: 44px; font-size: 13px; opacity: 0.7; pointer-events: none; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; height: 76px; display: flex; flex-wrap: nowrap; overflow-x: auto; align-items: center; gap: 6px; padding: 6px 10px; box-sizing: border-box; background: rgba(255,255,255,0.78); backdrop-filter: blur(8px); }
+  #bar button { flex-shrink: 0; white-space: nowrap; background: #ffffff; color: #2a2c33; border: 1px solid #c9ccd6; border-radius: 8px; padding: 5px 9px; font-size: 12px; cursor: pointer; }
+  #bar button:hover { background: #f1f2f6; }
+  #bar button.on { background: #7c5cff; color: #ffffff; border-color: #7c5cff; font-weight: 600; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="title"></div>
+<div id="sex"></div>
+<div id="filters">
+  <button data-f="all" class="on">All</button>
+  <button data-f="f">Women</button>
+  <button data-f="m">Men</button>
+</div>
+<div id="bar"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// =====================================================
+// Shared geometry and materials
+// =====================================================
+const SKIN = 0xe7b08c;
+const SEG = 32;
+const GEO = {
+  sph: new THREE.SphereGeometry(1, SEG, 20),
+  cyl: new THREE.CylinderGeometry(1, 1, 1, 32, 1),
+  box: new THREE.BoxGeometry(1, 1, 1),
+  cone: new THREE.ConeGeometry(1, 1, 12),
+  torus: new THREE.TorusGeometry(1, 1, 12, 40)
+};
+const capCache = {};
+function capGeo(t) {
+  const k = t.toFixed(3);
+  if (!capCache[k]) capCache[k] = new THREE.SphereGeometry(1, SEG, 16, 0, Math.PI * 2, 0, Math.PI * t);
+  return capCache[k];
+}
+const matCache = new Map();
+function mat(c, o) {
+  const key = c + JSON.stringify(o || {});
+  if (!matCache.has(key)) {
+    matCache.set(key, new THREE.MeshStandardMaterial(Object.assign({ color: c, roughness: 0.5, metalness: 0.02 }, o || {})));
+  }
+  return matCache.get(key);
+}
+
+// Positioned mesh from a shared geometry
+function P(geo, c, p, s, r, o) {
+  const m = new THREE.Mesh(geo, mat(c, o));
+  m.position.set(p[0], p[1], p[2]);
+  if (s) m.scale.set(s[0], s[1], s[2]);
+  if (r) m.rotation.set(r[0], r[1], r[2]);
+  m.castShadow = true;
+  m.receiveShadow = true;
+  return m;
+}
+const E = (c, p, s, o) => P(GEO.sph, c, p, s, null, o);
+
+// Tapered tube between two points (ra at a, rb at b)
+function Tube(a, b, ra, rb, c, o) {
+  const A = new THREE.Vector3(a[0], a[1], a[2]);
+  const B = new THREE.Vector3(b[0], b[1], b[2]);
+  const d = B.clone().sub(A);
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(rb, ra, d.length(), 24, 1), mat(c, o));
+  m.position.copy(A).add(B).multiplyScalar(0.5);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+  m.castShadow = true;
+  m.receiveShadow = true;
+  return m;
+}
+
+// Smooth body part from a radius/height profile (bottom to top)
+function Lathe(pts, c, s, o) {
+  const m = new THREE.Mesh(
+    new THREE.LatheGeometry(pts.map(q => new THREE.Vector2(q[0], q[1])), SEG),
+    mat(c, o)
+  );
+  m.scale.set(s[0], s[1], s[2]);
+  m.castShadow = true;
+  m.receiveShadow = true;
+  return m;
+}
+function scaledPts(pts, k) { return pts.map(([r, y]) => [r * k, y]); }
+
+// Torso profiles: male is broader at the shoulders, female narrower with a defined waist
+const MALE_TORSO = [[0, 0.84], [0.14, 0.86], [0.16, 0.93], [0.14, 1.0], [0.13, 1.08], [0.16, 1.2],
+                    [0.21, 1.31], [0.2, 1.4], [0.13, 1.47], [0.07, 1.5], [0, 1.52]];
+const FEMALE_TORSO = [[0, 0.84], [0.16, 0.86], [0.17, 0.93], [0.11, 1.02], [0.1, 1.08], [0.13, 1.2],
+                      [0.16, 1.3], [0.15, 1.38], [0.1, 1.45], [0.06, 1.5], [0, 1.52]];
+const PELVIS_M = [[0, 0.8], [0.15, 0.81], [0.16, 0.88], [0.14, 0.95], [0, 0.96]];
+const PELVIS_F = [[0, 0.8], [0.18, 0.81], [0.2, 0.88], [0.15, 0.95], [0, 0.96]];
+const SKIRT = [[0, 0.5], [0.3, 0.5], [0.27, 0.6], [0.22, 0.75], [0.19, 0.86], [0, 0.9]];
+const COAT = [[0, 0.52], [0.3, 0.52], [0.27, 0.72], [0.23, 0.92], [0.24, 1.1], [0.26, 1.25],
+              [0.27, 1.35], [0.2, 1.45], [0.08, 1.52], [0, 1.52]];
+const KING = [[0, 0], [0.035, 0], [0.035, 0.02], [0.02, 0.03], [0.02, 0.06], [0.03, 0.08],
+              [0.03, 0.1], [0.012, 0.13], [0, 0.14]];
+
+// =====================================================
+// Hair
+// =====================================================
+function hair(g, h) {
+  const c = h.color;
+  const cap = (t, s, y) => P(capGeo(t), c, [0, y || 1.62, -0.005], s || [0.1, 0.122, 0.11]);
+  switch (h.style) {
+    case 'none': break;
+    case 'crop':
+      g.add(cap(0.36), E(c, [0, 1.67, 0.07], [0.08, 0.02, 0.035]));
+      break;
+    case 'buzz':
+      g.add(cap(0.3, [0.099, 0.118, 0.108]));
+      break;
+    case 'slick':
+      g.add(cap(0.42), E(c, [0, 1.645, -0.05], [0.1, 0.09, 0.06]));
+      break;
+    case 'spiky':
+      g.add(cap(0.36));
+      for (let i = 0; i < 7; i++) {
+        const a = i * 2 * Math.PI / 7;
+        const m = P(GEO.cone, c, [Math.sin(a) * 0.07, 1.74, Math.cos(a) * 0.07 - 0.01], [0.022, 0.09, 0.022]);
+        m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(Math.sin(a) * 0.6, 1, Math.cos(a) * 0.6).normalize());
+        g.add(m);
+      }
+      break;
+    case 'bob':
+      g.add(cap(0.36), E(c, [0, 1.5, -0.05], [0.108, 0.11, 0.085]),
+        E(c, [-0.1, 1.53, 0], [0.03, 0.11, 0.07]), E(c, [0.1, 1.53, 0], [0.03, 0.11, 0.07]));
+      break;
+    case 'long':
+      g.add(cap(0.36), E(c, [0, 1.38, -0.06], [0.11, 0.25, 0.08]),
+        E(c, [-0.1, 1.5, -0.01], [0.03, 0.2, 0.06]), E(c, [0.1, 1.5, -0.01], [0.03, 0.2, 0.06]));
+      break;
+    case 'bun':
+      g.add(cap(0.36), E(c, [0, 1.72, -0.08], [0.05, 0.05, 0.05]));
+      break;
+    case 'ponytail':
+      g.add(cap(0.36), Tube([0, 1.7, -0.06], [0, 1.5, -0.16], 0.04, 0.03, c),
+        E(c, [0, 1.47, -0.17], [0.035, 0.035, 0.035]));
+      break;
+    case 'curly':
+      g.add(cap(0.36));
+      for (let i = 0; i < 12; i++) {
+        const a = i * 2 * Math.PI / 12;
+        g.add(E(c, [Math.cos(a) * 0.105, 1.66 + (i % 2) * 0.03, Math.sin(a) * 0.1], [0.03, 0.03, 0.03]));
+      }
+      break;
+  }
+}
+
+// =====================================================
+// Headwear
+// =====================================================
+function headwear(g, s) {
+  const hc = s.hatColor || 0x15161a;
+  switch (s.hat) {
+    case 'cap':
+      g.add(P(capGeo(0.5), hc, [0, 1.7, -0.005], [0.1, 0.08, 0.11]),
+        P(GEO.box, hc, [0, 1.72, 0.105], [0.12, 0.014, 0.09], [-0.25, 0, 0]));
+      break;
+    case 'beret':
+      g.add(E(hc, [0.01, 1.74, -0.01], [0.105, 0.035, 0.105]));
+      break;
+    case 'band':
+      g.add(P(GEO.torus, hc, [0, 1.67, 0], [0.1, 0.1, 0.01], [Math.PI / 2, 0, 0]));
+      break;
+    case 'tophat':
+      g.add(P(GEO.cyl, hc, [0, 1.8, 0], [0.09, 0.16, 0.09]),
+        P(GEO.cyl, hc, [0, 1.72, 0], [0.14, 0.012, 0.14]),
+        P(GEO.cyl, s.bandColor || 0xf5b700, [0, 1.74, 0], [0.092, 0.02, 0.092]));
+      break;
+    case 'chef':
+      g.add(P(GEO.cyl, hc, [0, 1.75, 0], [0.095, 0.05, 0.095]),
+        E(hc, [0, 1.87, 0], [0.12, 0.09, 0.12]));
+      break;
+    case 'beanie':
+      g.add(P(capGeo(0.5), hc, [0, 1.7, -0.005], [0.108, 0.1, 0.116]));
+      break;
+    case 'fedora':
+      g.add(P(GEO.cyl, hc, [0, 1.73, 0], [0.2, 0.012, 0.2]),
+        P(GEO.cyl, hc, [0, 1.8, 0], [0.11, 0.13, 0.11]),
+        P(GEO.cyl, 0x2a1a12, [0, 1.74, 0], [0.112, 0.02, 0.112]));
+      break;
+    case 'helmet':
+      g.add(E(hc, [0, 1.6, 0], [0.12, 0.14, 0.13]),
+        E(s.visor || 0x1a1c24, [0, 1.61, 0.115], [0.1, 0.058, 0.04]));
+      if (s.stripe) g.add(E(s.stripe, [0, 1.72, 0], [0.035, 0.02, 0.13]));
+      break;
+  }
+}
+
+// =====================================================
+// Figure builder
+// =====================================================
+function figure(g, s) {
+  const F = s.sex === 'f';
+  const shW = F ? 0.18 : 0.22;            // shoulder half-width
+  const bottom = s.bottom;
+  const bs = s.bottomStyle || 'trousers';
+  const legC = bs === 'trousers' ? bottom : (s.legs || SKIN);
+  const shoes = s.shoes || 0x222222;
+  const sleeve = s.sleeve || s.under;
+  const glove = s.gloves || SKIN;
+  const tp = F ? FEMALE_TORSO : MALE_TORSO;
+  const RH = shW + 0.04;                   // right hand x
+
+  // Pelvis and legs
+  g.add(Lathe(F ? PELVIS_F : PELVIS_M, bottom, [1, 1, 0.7]));
+  for (const side of [-1, 1]) {
+    const hx = side * (F ? 0.1 : 0.09);
+    const knee = [side * 0.09, 0.48, 0];
+    const ankle = [side * 0.09, 0.1, 0];
+    if (bs === 'shorts') {
+      g.add(Tube([hx, 0.9, 0], [hx, 0.72, 0], 0.09, 0.085, bottom));
+    } else {
+      g.add(Tube([hx, 0.9, 0], knee, F ? 0.095 : 0.1, 0.07, legC));
+    }
+    if (bs === 'shorts') g.add(Tube([hx, 0.72, 0], knee, 0.085, 0.07, legC));
+    g.add(Tube(knee, ankle, 0.07, 0.05, legC), E(legC, knee, [0.07, 0.07, 0.07]));
+    g.add(E(shoes, [side * 0.09, 0.05, 0.04], [0.065, 0.05, 0.13]));
+    g.add(P(GEO.box, 0x202125, [side * 0.09, 0.014, 0.05], [0.095, 0.028, 0.27]));
+  }
+
+  // Torso: base layer, female bust, outer layers
+  g.add(Lathe(tp, s.under, [1, 1, 0.62]));
+  if (F) for (const side of [-1, 1]) g.add(E(s.under, [side * 0.075, 1.25, 0.075], [0.065, 0.058, 0.06]));
+  if (s.jacket && !s.coat) g.add(Lathe(scaledPts(tp, s.oversize ? 1.16 : 1.08), s.jacket, [1, 1, s.oversize ? 0.76 : 0.68]));
+  if (s.coat) g.add(Lathe(COAT, s.jacket, [1, 1, 0.6]));
+  if (bs === 'skirt') g.add(Lathe(SKIRT, bottom, [1, 1, 0.9]));
+  if (s.belt) g.add(P(GEO.cyl, s.belt, [0, 0.95, 0], [0.16, 0.03, 0.115]));
+  if (s.apron) g.add(P(GEO.box, s.apron, [0, 1.0, 0.115], [0.2, 0.34, 0.012]));
+  if (s.lining) g.add(P(GEO.box, s.lining, [0, 0.9, 0.12], [0.02, 0.5, 0.01]));
+
+  // Neck, collar, scarf
+  g.add(Tube([0, 1.45, 0], [0, 1.54, 0], 0.05, 0.055, SKIN));
+  if (s.collar) g.add(P(GEO.cyl, s.collar, [0, 1.47, 0], [0.075, 0.03, 0.07]));
+  if (s.scarf) g.add(P(GEO.cyl, s.scarf, [0, 1.44, 0.02], [0.09, 0.035, 0.08]),
+    P(GEO.box, s.scarf, [0.02, 1.35, 0.11], [0.04, 0.14, 0.02]));
+
+  // Arms and hands
+  for (const side of [-1, 1]) {
+    const sx = side * shW;
+    g.add(E(sleeve, [sx, 1.36, 0], [0.058, 0.058, 0.058]));
+    g.add(Tube([sx, 1.36, 0], [side * (shW + 0.02), 1.1, 0.01], 0.056, 0.045, sleeve));
+    g.add(Tube([side * (shW + 0.02), 1.1, 0.01], [side * (shW + 0.035), 0.86, 0.02], 0.045, 0.033,
+      s.shortSleeve ? SKIN : sleeve));
+    if (s.cuffs) g.add(P(GEO.cyl, s.cuffs, [side * (shW + 0.035), 0.9, 0.02], [0.05, 0.02, 0.05]));
+    if (s.wrist) g.add(P(GEO.cyl, s.wrist, [side * (shW + 0.035), 0.92, 0.02], [0.048, 0.018, 0.048]));
+    const hx = side * (shW + 0.04);
+    g.add(E(glove, [hx, 0.8, 0.03], [0.038, 0.055, 0.026]));
+    for (const k of [-0.012, 0, 0.012]) g.add(Tube([hx + k, 0.77, 0.03], [hx + k, 0.72, 0.035], 0.011, 0.01, glove));
+  }
+
+  // Head, jaw, ears, face
+  g.add(E(SKIN, [0, 1.6, 0], [0.09, 0.115, 0.1]));
+  g.add(E(SKIN, [0, 1.53, 0.012], [F ? 0.07 : 0.082, 0.045, 0.08]));
+  for (const side of [-1, 1]) g.add(E(SKIN, [side * 0.09, 1.6, 0], [0.012, 0.026, 0.018]));
+  if (s.sunglasses) {
+    for (const side of [-1, 1]) g.add(E(0x0b0d12, [side * 0.034, 1.61, 0.105], [0.036, 0.024, 0.012], { roughness: 0.1, metalness: 0.3 }));
+  } else {
+    for (const side of [-1, 1]) {
+      g.add(E(0xffffff, [side * 0.034, 1.61, 0.096], [0.022, 0.012, 0.006]));
+      g.add(E(s.eye || 0x2a1d16, [side * 0.034, 1.61, 0.1], [0.011, 0.011, 0.004]));
+      g.add(E(0xffffff, [side * 0.038, 1.616, 0.104], [0.003, 0.003, 0.002]));
+      g.add(P(GEO.box, s.hair ? s.hair.color : 0x2a1a12, [side * 0.034, 1.65, 0.098], [0.034, 0.006, 0.008], [0, 0, side * 0.08]));
+      if (F) g.add(P(GEO.box, 0x111111, [side * 0.034, 1.628, 0.098], [0.03, 0.003, 0.005]));
+    }
+  }
+  g.add(E(SKIN, [0, 1.585, 0.1], [0.012, 0.028, 0.016]));
+  g.add(E(F ? 0xc9606a : 0xa86a5a, [0, 1.535, 0.09], [0.024, 0.008, 0.012]));
+
+  // Hair and headwear
+  if (s.hair) hair(g, s.hair);
+  headwear(g, s);
+  if (s.glasses) {
+    for (const side of [-1, 1]) g.add(P(GEO.torus, 0x2a2a30, [side * 0.034, 1.61, 0.107], [0.032, 0.032, 0.005]));
+    g.add(P(GEO.box, 0x2a2a30, [0, 1.61, 0.107], [0.02, 0.004, 0.004]));
+  }
+  if (s.headset) {
+    const hc = s.headsetColor || 0x17181e;
+    g.add(E(hc, [-0.1, 1.6, 0], [0.03, 0.045, 0.035]), E(hc, [0.1, 1.6, 0], [0.03, 0.045, 0.035]),
+      P(GEO.torus, hc, [0, 1.67, 0], [0.11, 0.11, 0.008], [Math.PI / 2, 0, 0]),
+      Tube([0.1, 1.58, 0.02], [0.08, 1.5, 0.11], 0.006, 0.006, 0x17181e));
+  }
+  if (s.chain) for (let k = 0; k < 7; k++) {
+    const t = (-70 + k * 23) * Math.PI / 180;
+    g.add(E(0xf5b700, [Math.sin(t) * 0.07, 1.42 - Math.cos(t) * 0.04, 0.08], [0.008, 0.008, 0.008]));
+  }
+  if (s.tank) {
+    g.add(P(GEO.box, s.tank, [0, 1.2, -0.12], [0.2, 0.28, 0.1]));
+  }
+
+  // Props in the right hand (or at the side)
+  const p = s.prop;
+  const pc = s.propColor || 0xf5b700;
+  if (p === 'mic') {
+    g.add(Tube([RH, 0.8, 0.04], [RH + 0.02, 1.02, 0.07], 0.008, 0.008, 0x17181e),
+      E(pc, [RH + 0.02, 1.07, 0.075], [0.024, 0.028, 0.024]));
+  }
+  if (p === 'guitar') {
+    g.add(E(pc, [0.38, 0.8, 0.14], [0.11, 0.13, 0.04]),
+      Tube([0.38, 0.9, 0.14], [0.38, 1.22, 0.14], 0.012, 0.01, 0x6b4a2b),
+      P(GEO.box, 0x1a1a1a, [0.38, 1.24, 0.14], [0.03, 0.06, 0.02]));
+  }
+  if (p === 'trophy') {
+    g.add(P(GEO.cyl, 0x17181e, [RH, 0.84, 0.06], [0.05, 0.02, 0.05]),
+      P(GEO.cyl, pc, [RH, 0.96, 0.06], [0.012, 0.1, 0.012]),
+      E(pc, [RH, 1.08, 0.06], [0.045, 0.05, 0.045]));
+  }
+  if (p === 'clapper') {
+    g.add(P(GEO.box, 0x17181e, [-0.36, 0.9, 0.14], [0.2, 0.14, 0.02]),
+      P(GEO.box, 0xffffff, [-0.36, 0.93, 0.15], [0.2, 0.03, 0.01]));
+  }
+  if (p === 'wand') {
+    g.add(Tube([RH, 0.8, 0.04], [RH + 0.06, 1.14, 0.08], 0.007, 0.006, pc),
+      E(0x33e6ff, [RH + 0.06, 1.16, 0.08], [0.02, 0.02, 0.02]));
+  }
+  if (p === 'whisk') {
+    g.add(Tube([RH, 0.8, 0.04], [RH, 1.06, 0.06], 0.011, 0.01, 0x9b6b43),
+      E(pc, [RH, 1.12, 0.06], [0.03, 0.045, 0.03]));
+  }
+  if (p === 'sketchpad') {
+    g.add(P(GEO.box, pc, [-0.34, 0.9, 0.135], [0.17, 0.21, 0.01]),
+      P(GEO.box, 0xffe9a8, [-0.34, 0.9, 0.145], [0.16, 0.2, 0.01]));
+  }
+  if (p === 'phone') {
+    g.add(P(GEO.box, 0x17181e, [RH + 0.02, 0.86, 0.09], [0.05, 0.09, 0.01]),
+      P(GEO.box, 0x33e6ff, [RH + 0.02, 0.86, 0.097], [0.042, 0.08, 0.005]));
+  }
+  if (p === 'coffee') {
+    g.add(Lathe([[0, 0], [0.03, 0], [0.035, 0.06], [0.032, 0.07]], pc, [RH, 0.8, 0.07], [1, 1, 1]));
+  }
+  if (p === 'book') {
+    g.add(P(GEO.box, pc, [RH, 0.86, 0.09], [0.12, 0.04, 0.09]),
+      P(GEO.box, 0xffffff, [RH, 0.86, 0.1], [0.11, 0.032, 0.085]));
+  }
+  if (p === 'brush') {
+    g.add(Tube([RH, 0.8, 0.04], [RH + 0.03, 1.04, 0.07], 0.008, 0.008, 0x8b5a2b),
+      E(pc, [RH + 0.03, 1.07, 0.075], [0.02, 0.03, 0.02]));
+  }
+  if (p === 'flask') {
+    g.add(Lathe([[0, 0], [0.04, 0], [0.04, 0.05], [0.012, 0.09], [0.012, 0.12], [0, 0.12]], 0xdff3ff, [RH, 0.8, 0.07], [1, 1, 1], { roughness: 0.1, metalness: 0 }));
+    g.add(P(GEO.cyl, pc, [RH, 0.84, 0.07], [0.034, 0.028, 0.034]));
+  }
+  if (p === 'camera') {
+    g.add(P(GEO.box, 0x2e3238, [RH + 0.02, 0.88, 0.09], [0.1, 0.07, 0.06]),
+      E(0x3f96dc, [RH + 0.02, 0.88, 0.125], [0.03, 0.03, 0.02]));
+  }
+  if (p === 'box') {
+    g.add(P(GEO.box, pc, [-0.34, 0.82, 0.12], [0.22, 0.18, 0.18]),
+      P(GEO.box, 0xf5e6c8, [-0.34, 0.82, 0.212], [0.04, 0.18, 0.005]));
+  }
+  if (p === 'telescope') {
+    g.add(Tube([RH, 0.8, 0.04], [RH + 0.1, 1.0, 0.12], 0.02, 0.03, pc),
+      Tube([RH + 0.1, 1.0, 0.12], [RH + 0.14, 1.05, 0.14], 0.03, 0.03, 0x17181e));
+  }
+  if (p === 'king') {
+    g.add(Lathe(KING, pc, [1, 1, 1], { roughness: 0.3, metalness: 0.4 }));
+    g.children[g.children.length - 1].position.set(RH, 0.84, 0.08);
+    g.add(P(GEO.box, pc, [RH, 0.99, 0.08], [0.01, 0.05, 0.01]),
+      P(GEO.box, pc, [RH, 1.0, 0.08], [0.04, 0.01, 0.01]));
+  }
+}
+
+// =====================================================
+// The 14 characters: sex and body set the silhouette, outfits and props set the identity
+// =====================================================
+const CHARS = [
+  { name: 'Pop Idol', sex: 'f', hair: { style: 'long', color: 0xf2a7e0 }, under: 0xffffff,
+    jacket: 0xf6c33b, bottom: 0xf472b6, bottomStyle: 'skirt', legs: 0xfff0f7, shoes: 0xf472b6,
+    hat: 'band', hatColor: 0xffd166, prop: 'mic', propColor: 0xc5ced9 },
+  { name: 'Action Hero', sex: 'm', hair: { style: 'crop', color: 0x3a2418 }, under: 0x1d1f26,
+    jacket: 0x5b6b3a, bottom: 0x4b5a33, belt: 0x2e3238, shoes: 0x1b1a1f, gloves: 0x17181e, sunglasses: true },
+  { name: 'Rapper', sex: 'm', hair: { style: 'crop', color: 0x1a1a1a }, under: 0x171717,
+    jacket: 0x171717, oversize: true, bottom: 0x23252d, shoes: 0xd7262b, hat: 'cap', hatColor: 0xd7262b, chain: true },
+  { name: 'Sports Star', sex: 'f', hair: { style: 'ponytail', color: 0x5a3322 }, under: 0x2d6fd6,
+    sleeve: 0x2d6fd6, bottom: 0xffffff, bottomStyle: 'shorts', shoes: 0xffffff, hat: 'band', hatColor: 0xffffff,
+    wrist: 0xffffff, prop: 'trophy', propColor: 0xf5b700 },
+  { name: 'Fashion Designer', sex: 'f', hair: { style: 'bun', color: 0x2b2b30 }, under: 0x2a2a30,
+    jacket: 0xd9c3a0, bottom: 0x4a4a55, shoes: 0x17181e, scarf: 0x6b1f2e, glasses: true,
+    prop: 'sketchpad', propColor: 0x6b1f2e },
+  { name: 'Stand-up Comic', sex: 'f', hair: { style: 'curly', color: 0x6a2c91 }, under: 0xf5c400,
+    jacket: 0x1d2b4f, bottom: 0x1a8a88, shoes: 0x17181e, prop: 'mic', propColor: 0xb9c2cc },
+  { name: 'Film Director', sex: 'm', hair: { style: 'crop', color: 0x4a3426 }, under: 0x2e3238,
+    jacket: 0x2e3238, bottom: 0x17181e, shoes: 0x17181e, scarf: 0xd7262b, hat: 'cap', hatColor: 0x15161a,
+    headset: true, prop: 'clapper' },
+  { name: 'Influencer', sex: 'f', hair: { style: 'bob', color: 0x7a3e22 }, under: 0xf06fa0,
+    jacket: 0xf06fa0, oversize: true, bottom: 0x2d5fb0, shoes: 0xffffff, headset: true,
+    headsetColor: 0xffffff, prop: 'phone' },
+  { name: 'Rock Guitarist', sex: 'm', hair: { style: 'long', color: 0x1d1412 }, under: 0x14141a,
+    jacket: 0x14141a, bottom: 0x23252d, shoes: 0x14141a, sunglasses: true, prop: 'guitar', propColor: 0xd7262b },
+  { name: 'Chess Champion', sex: 'f', hair: { style: 'slick', color: 0x6f6f78 }, under: 0xf1e6c8,
+    jacket: 0x1e4d3a, bottom: 0x1f2a48, shoes: 0x17181e, glasses: true, prop: 'king', propColor: 0xf5b700 },
+  { name: 'Astronaut', sex: 'm', hair: { style: 'none' }, under: 0xf3f5f8, bottom: 0xf3f5f8,
+    shoes: 0x6a7480, sleeve: 0xf3f5f8, gloves: 0xdfe5ec, hat: 'helmet', hatColor: 0xf3f5f8,
+    visor: 0x3f96dc, tank: 0x9aa3ad, cuffs: 0xff7a1a },
+  { name: 'TV Chef', sex: 'm', hair: { style: 'none' }, under: 0xffffff, jacket: 0xffffff,
+    bottom: 0x1d1d1d, shoes: 0x17181e, apron: 0x17181e, scarf: 0xd7262b, hat: 'chef', hatColor: 0xffffff,
+    prop: 'whisk', propColor: 0xc5ced9 },
+  { name: 'Race Driver', sex: 'f', hair: { style: 'bun', color: 0x5a3322 }, under: 0xd7262b,
+    bottom: 0xd7262b, shoes: 0x17181e, gloves: 0x17181e, hat: 'helmet', hatColor: 0xd7262b,
+    visor: 0x1a1c24, stripe: 0xffffff },
+  { name: 'Magician', sex: 'm', hair: { style: 'slick', color: 0xd8d8e0 }, under: 0xffffff, jacket: 0x15151b,
+    coat: true, bottom: 0x15151b, shoes: 0x17181e, hat: 'tophat', hatColor: 0x15151b, bandColor: 0xf5b700,
+    prop: 'wand', propColor: 0xffffff, lining: 0x6a2c91 },
+  { name: 'Nurse', sex: 'f', hair: { style: 'bun', color: 0x5a3a2a }, under: 0x7fd6e0, bottom: 0x7fd6e0, shoes: 0xffffff, hat: 'cap', hatColor: 0xffffff, prop: 'sketchpad', propColor: 0x3a6ea5 },
+  { name: 'Pilot', sex: 'f', hair: { style: 'bob', color: 0x2b2b30 }, under: 0xf4f4f0, jacket: 0x1d2b4f, bottom: 0x1d2b4f, shoes: 0x17181e, hat: 'cap', hatColor: 0x1d2b4f, belt: 0x2e3238 },
+  { name: 'Chemist', sex: 'f', hair: { style: 'ponytail', color: 0x7a4b2a }, under: 0xf4f4f0, jacket: 0xf4f4f0, coat: true, bottom: 0x2a3a5a, shoes: 0x17181e, glasses: true, prop: 'flask', propColor: 0x7bd389 },
+  { name: 'Baker', sex: 'f', hair: { style: 'curly', color: 0xc23b22 }, under: 0xffffff, bottom: 0x3f4f7a, shoes: 0xffffff, apron: 0xf2c572, hat: 'beret', hatColor: 0xd7262b, prop: 'whisk', propColor: 0xc5ced9 },
+  { name: 'Florist', sex: 'f', hair: { style: 'long', color: 0xe0b35a }, under: 0xf7c6d9, bottom: 0x6fbf73, bottomStyle: 'skirt', legs: 0xf2d9c2, shoes: 0xffffff },
+  { name: 'Teacher', sex: 'f', hair: { style: 'bob', color: 0x2b1d14 }, under: 0xfafafa, jacket: 0x4f6d8a, bottom: 0x2e3238, bottomStyle: 'skirt', legs: 0x2e3238, shoes: 0x6b4a2b, glasses: true, prop: 'book', propColor: 0x3f96dc },
+  { name: 'Photographer', sex: 'f', hair: { style: 'slick', color: 0x1a1a1a }, under: 0x2e3238, jacket: 0x6b6f7a, bottom: 0x3b3f48, shoes: 0x17181e, belt: 0x2e3238, prop: 'camera', propColor: 0x2e3238 },
+  { name: 'Architect', sex: 'f', hair: { style: 'slick', color: 0x6f6f78 }, under: 0xffffff, jacket: 0x7a8291, bottom: 0x2a2d36, shoes: 0x17181e, glasses: true, prop: 'sketchpad', propColor: 0x2e3238 },
+  { name: 'Barista', sex: 'f', hair: { style: 'ponytail', color: 0x3a2418 }, under: 0x1c6b57, bottom: 0x2e3238, shoes: 0x17181e, apron: 0x2e3238, prop: 'coffee', propColor: 0xf5f0e6 },
+  { name: 'Gardener', sex: 'f', hair: { style: 'bob', color: 0x6b3a1e }, under: 0xf2e7c9, bottom: 0x5b6b3a, shoes: 0x6b4a2b, apron: 0x5b6b3a, hat: 'beanie', hatColor: 0x4f7a4e, prop: 'brush', propColor: 0x3a8a4a },
+  { name: 'Dancer', sex: 'f', hair: { style: 'bun', color: 0x1d1412 }, under: 0x111111, bottom: 0xffb3d1, bottomStyle: 'skirt', legs: 0xffffff, shoes: 0xffffff, hat: 'band', hatColor: 0xffb3d1 },
+  { name: 'Surgeon', sex: 'f', hair: { style: 'ponytail', color: 0x3a2418 }, under: 0x7fd6e0, bottom: 0x7fd6e0, shoes: 0xffffff, hat: 'cap', hatColor: 0x7fd6e0, prop: 'sketchpad', propColor: 0xf4f4f0 },
+  { name: 'Judge', sex: 'f', hair: { style: 'slick', color: 0xb8b8c0 }, under: 0xffffff, jacket: 0x1a1c24, coat: true, bottom: 0x1a1c24, shoes: 0x17181e, prop: 'book', propColor: 0x6b4a2b },
+  { name: 'Farmer', sex: 'f', hair: { style: 'bob', color: 0x8a4b2d }, under: 0xe8ecf5, jacket: 0x9c3b3b, bottom: 0x2b4a7a, shoes: 0x6b4a2b, apron: 0x2b4a7a, hat: 'beanie', hatColor: 0x2b4a7a },
+  { name: 'Firefighter', sex: 'f', hair: { style: 'bun', color: 0x2b1d14 }, under: 0xf5c400, jacket: 0xf5c400, oversize: true, bottom: 0x3c3c3c, shoes: 0x17181e, hat: 'helmet', hatColor: 0xf5c400, visor: 0x1a1c24 },
+  { name: 'Journalist', sex: 'f', hair: { style: 'bob', color: 0x5a3322 }, under: 0xffffff, jacket: 0xb9a077, coat: true, bottom: 0x2a2d36, shoes: 0x17181e, prop: 'mic', propColor: 0x3f96dc },
+  { name: 'Violinist', sex: 'f', hair: { style: 'long', color: 0x7a3e22 }, under: 0x1f2430, bottom: 0x1f2430, bottomStyle: 'skirt', legs: 0x1f2430, shoes: 0x17181e, prop: 'guitar', propColor: 0x8a4b2d },
+  { name: 'Veterinarian', sex: 'f', hair: { style: 'ponytail', color: 0x2b2b30 }, under: 0xf4f4f0, jacket: 0xf4f4f0, coat: true, bottom: 0x2e3238, shoes: 0x17181e, hat: 'cap', hatColor: 0x2e8b57 },
+  { name: 'Detective', sex: 'f', hair: { style: 'bob', color: 0x3a2418 }, under: 0xffffff, jacket: 0xb9a077, coat: true, bottom: 0x3b3f48, shoes: 0x2e3238, hat: 'fedora', hatColor: 0x6b4a2b, prop: 'sketchpad', propColor: 0x6b4a2b },
+  { name: 'Astronomer', sex: 'f', hair: { style: 'bun', color: 0xd8d8e0 }, under: 0x1d2b4f, jacket: 0x1d2b4f, bottom: 0x2a2d36, shoes: 0x17181e, glasses: true, prop: 'telescope', propColor: 0xf5b700 },
+  { name: 'Doctor', sex: 'm', hair: { style: 'crop', color: 0x3a2418 }, under: 0xffffff, jacket: 0xf4f4f0, coat: true, bottom: 0x2a3a5a, shoes: 0x17181e, glasses: true, prop: 'sketchpad', propColor: 0x3a6ea5 },
+  { name: 'Pilot', sex: 'm', hair: { style: 'crop', color: 0x6b4a2b }, under: 0xf4f4f0, jacket: 0x1d2b4f, bottom: 0x1d2b4f, shoes: 0x17181e, hat: 'cap', hatColor: 0x1d2b4f, belt: 0x2e3238 },
+  { name: 'Firefighter', sex: 'm', hair: { style: 'buzz', color: 0x2a1a12 }, under: 0xf5c400, jacket: 0xf5c400, oversize: true, bottom: 0x3c3c3c, shoes: 0x17181e, hat: 'helmet', hatColor: 0xf5c400, visor: 0x1a1c24, belt: 0x2e3238 },
+  { name: 'Farmer', sex: 'm', hair: { style: 'crop', color: 0x8a4b2d }, under: 0xe8ecf5, jacket: 0x9c3b3b, bottom: 0x2b4a7a, shoes: 0x6b4a2b, apron: 0x2b4a7a, hat: 'beanie', hatColor: 0x2b4a7a },
+  { name: 'Mechanic', sex: 'm', hair: { style: 'buzz', color: 0x2a1a12 }, under: 0x2e6fb8, jacket: 0x2e6fb8, bottom: 0x3a4250, shoes: 0x17181e, hat: 'cap', hatColor: 0x2e6fb8, belt: 0x2e3238 },
+  { name: 'Sailor', sex: 'm', hair: { style: 'crop', color: 0x6b4a2b }, under: 0xffffff, jacket: 0x1d2b4f, bottom: 0x1d2b4f, shoes: 0x17181e, hat: 'cap', hatColor: 0xffffff },
+  { name: 'Police Officer', sex: 'm', hair: { style: 'crop', color: 0x3a2418 }, under: 0x1d2b4f, jacket: 0x1d2b4f, bottom: 0x17181e, shoes: 0x17181e, hat: 'cap', hatColor: 0x1d2b4f, belt: 0x2e3238 },
+  { name: 'Postman', sex: 'm', hair: { style: 'crop', color: 0x6b4a2b }, under: 0x2e6fb8, jacket: 0x2e6fb8, bottom: 0x1d2b4f, shoes: 0x17181e, hat: 'cap', hatColor: 0x2e6fb8, prop: 'box', propColor: 0xc08a3a },
+  { name: 'Barber', sex: 'm', hair: { style: 'slick', color: 0x2a1a12 }, under: 0xffffff, bottom: 0x2a2d36, shoes: 0x17181e, apron: 0x1d1f26 },
+  { name: 'Baker', sex: 'm', hair: { style: 'buzz', color: 0xc8a46a }, under: 0xffffff, bottom: 0x3f4f7a, shoes: 0xffffff, apron: 0xf2c572, hat: 'beanie', hatColor: 0xf2c572 },
+  { name: 'Lumberjack', sex: 'm', hair: { style: 'crop', color: 0x3a2418 }, under: 0x9c3b3b, jacket: 0x9c3b3b, oversize: true, bottom: 0x2e3238, shoes: 0x3d2a1e, hat: 'beanie', hatColor: 0x2e3238, belt: 0x2e3238 },
+  { name: 'Drummer', sex: 'm', hair: { style: 'spiky', color: 0x1a1a1a }, under: 0x14141a, jacket: 0x14141a, bottom: 0x23252d, shoes: 0x17181e, prop: 'mic', propColor: 0xb9c2cc },
+  { name: 'Painter', sex: 'm', hair: { style: 'crop', color: 0x6f6f78 }, under: 0xf4f4f0, bottom: 0x2a2d36, shoes: 0x2e3238, apron: 0x3f4a5a, hat: 'beret', hatColor: 0x2f6fd6, prop: 'brush', propColor: 0xf5c400 },
+  { name: 'Teacher', sex: 'm', hair: { style: 'crop', color: 0x2b1d14 }, under: 0xffffff, jacket: 0x4f6d8a, bottom: 0x2a2d36, shoes: 0x6b4a2b, glasses: true, prop: 'book', propColor: 0x3f96dc },
+  { name: 'Journalist', sex: 'm', hair: { style: 'slick', color: 0x3a2418 }, under: 0xffffff, jacket: 0xb9a077, coat: true, bottom: 0x2a2d36, shoes: 0x17181e, prop: 'mic', propColor: 0x3f96dc },
+  { name: 'Detective', sex: 'm', hair: { style: 'crop', color: 0x6b4a2b }, under: 0xffffff, jacket: 0x8f7a5a, coat: true, bottom: 0x3b3f48, shoes: 0x2e3238, hat: 'fedora', hatColor: 0x6b4a2b, prop: 'sketchpad', propColor: 0x6b4a2b },
+  { name: 'Waiter', sex: 'm', hair: { style: 'slick', color: 0x1d1412 }, under: 0xffffff, jacket: 0x17181e, bottom: 0x17181e, shoes: 0x17181e, apron: 0xffffff, prop: 'coffee', propColor: 0xf5f0e6 },
+  { name: 'Cyclist', sex: 'm', hair: { style: 'buzz', color: 0x3a2418 }, under: 0xf9d58, sleeve: 0xf9d58, bottom: 0x1b1d24, bottomStyle: 'shorts', legs: 0xe7b08c, shoes: 0xffffff, hat: 'helmet', hatColor: 0xf9d58, visor: 0x1a1c24 },
+  { name: 'Gardener', sex: 'm', hair: { style: 'crop', color: 0x6b3a1e }, under: 0xf2e7c9, bottom: 0x5b6b3a, shoes: 0x6b4a2b, hat: 'cap', hatColor: 0xf2c572, prop: 'brush', propColor: 0x3a8a4a },
+  { name: 'Astronomer', sex: 'm', hair: { style: 'slick', color: 0xd8d8e0 }, under: 0x1d2b4f, jacket: 0x1d2b4f, coat: true, bottom: 0x2a2d36, shoes: 0x17181e, glasses: true, prop: 'telescope', propColor: 0xf5b700 }
+];
+
+// =====================================================
+// Scene: light background, soft shadows, identical for every view
+// =====================================================
+const VIEWS = [
+  { name: 'Front', angle: 0 },
+  { name: 'Front 3/4', angle: -Math.PI / 4 },
+  { name: 'Left', angle: Math.PI / 2 },
+  { name: 'Right', angle: -Math.PI / 2 },
+  { name: 'Back', angle: Math.PI }
+];
+const BAR_H = 76;
+
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.setScissorTest(true);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xeceef2);
+const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0xc9ccd6, 1.0));
+const key = new THREE.DirectionalLight(0xfff4e6, 1.2);
+key.position.set(3.5, 8, 6);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+Object.assign(key.shadow.camera, { left: -1.5, right: 1.5, top: 2.2, bottom: -1.2, near: 1, far: 30 });
+key.shadow.camera.updateProjectionMatrix();
+key.shadow.bias = -0.0006;
+scene.add(key);
+const fillLight = new THREE.DirectionalLight(0xbcd4ff, 0.45);
+fillLight.position.set(-4, 2, 4);
+scene.add(fillLight);
+const rimLight = new THREE.DirectionalLight(0xdbeafe, 0.6);
+rimLight.position.set(0, 4.5, -6.5);
+scene.add(rimLight);
+
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(12, 12), new THREE.ShadowMaterial({ opacity: 0.2 }));
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+const discGeo = new THREE.CylinderGeometry(0.6, 0.64, 0.04, 48);
+const model = new THREE.Group();
+scene.add(model);
+
+function clearModel() {
+  while (model.children.length) model.remove(model.children[0]);
+}
+
+function buildModel(i) {
+  clearModel();
+  const c = CHARS[i];
+  figure(model, c);
+  const disc = new THREE.Mesh(discGeo, new THREE.MeshStandardMaterial({ color: 0xe1e4ec, roughness: 0.75, metalness: 0.02 }));
+  disc.position.y = -0.02;
+  disc.receiveShadow = true;
+  model.add(disc);
+  buttons.forEach((b, j) => b.classList.toggle('on', j === i));
+  document.getElementById('title').textContent = c.name;
+  document.getElementById('sex').textContent = c.sex === 'f' ? 'Female figure' : 'Male figure';
+}
+
+const bar = document.getElementById('bar');
+const buttons = CHARS.map((ch, i) => {
+  const b = document.createElement('button');
+  b.textContent = ch.name;
+  b.dataset.sex = ch.sex;
+  b.addEventListener('click', () => select(i));
+  bar.appendChild(b);
+  return b;
+});
+function select(i) { buildModel(i); }
+
+let filter = 'all';
+document.querySelectorAll('#filters button').forEach(fb => {
+  fb.addEventListener('click', () => {
+    filter = fb.dataset.f;
+    document.querySelectorAll('#filters button').forEach(x => x.classList.toggle('on', x === fb));
+    buttons.forEach(b => { b.style.display = (filter === 'all' || b.dataset.sex === filter) ? '' : 'none'; });
+  });
+});
+
+// Five identical views rendered side by side
+function render() {
+  const W = window.innerWidth, H = window.innerHeight;
+  renderer.setSize(W, H);
+  renderer.setClearColor(0xeceef2, 1);
+  renderer.clear();
+  const vw = W / VIEWS.length;
+  const vh = H - BAR_H;
+  const aspect = vw / vh;
+  const dist = Math.max(4.4, 1.25 / (0.268 * aspect));
+  camera.aspect = aspect;
+  camera.updateProjectionMatrix();
+  camera.position.set(0, 0.95, dist);
+  camera.lookAt(0, 0.92, 0);
+  VIEWS.forEach((view, i) => {
+    renderer.setViewport(i * vw, BAR_H, vw, vh);
+    renderer.setScissor(i * vw, BAR_H, vw, vh);
+    model.rotation.y = view.angle;
+    renderer.render(scene, camera);
+  });
+}
+
+window.addEventListener('resize', render);
+function animate() {
+  requestAnimationFrame(animate);
+  render();
+}
+select(0);
+animate();
+</script>
+</body>
+</html>

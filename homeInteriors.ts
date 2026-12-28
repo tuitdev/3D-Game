@@ -3,7 +3,7 @@ import {
   PlayerShopSettings,
   ShopDecorId,
   ShopThemeId,
-} from './vending';
+} from '../types/vending';
 
 export type HomeStyleKind = 'apartment' | 'studio' | 'duplex' | 'loft' | 'townhouse' | 'villa';
 
